@@ -2,6 +2,7 @@ package dev.translator.client;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.translator.client.TranslationSession.Language;
 import dev.translator.client.TranslationSession.LocalHttp;
 import dev.translator.client.TranslationSession.LogoutFailure;
 import dev.translator.client.TranslationSession.Model;
@@ -30,7 +31,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TranslationSessionTest {
     private static final String MODEL_ID = "translation-fast";
     private static final String MODELS = """
-            [{"id":"translation-fast","name":"Fast","provider":"openai","maxInputBytes":20000}]
+            [{"id":"translation-fast","name":"Fast","description":"Quick drafts","provider":"openai",
+              "maxInputBytes":20000}]
+            """;
+    private static final String LANGUAGES = """
+            [{"code":"en","name":"Английский"},{"code":"ru","name":"Русский"}]
             """;
     private static final String TRANSLATION = """
             {"requestId":"d5115ad6-15e2-4d8c-8aaa-509e36033112","translatedText":"банк",
@@ -63,12 +68,16 @@ class TranslationSessionTest {
     void translatesUsingTheServerContractAndLogsOut() throws IOException {
         replies.add(new Reply(200, tokens(1)));
         replies.add(new Reply(200, MODELS));
+        replies.add(new Reply(200, LANGUAGES));
         replies.add(new Reply(200, TRANSLATION));
         replies.add(new Reply(200, "{\"totalCostUsd\":0.000072,\"unpricedRequests\":2}"));
         replies.add(new Reply(204, null));
 
         session.login("alice", "test-only-password");
-        assertEquals(List.of(new Model(MODEL_ID, "Fast", 20_000)), session.getModels());
+        assertEquals(List.of(new Model(MODEL_ID, "Fast", "Quick drafts", 20_000)), session.getModels());
+        assertEquals(
+                List.of(new Language("en", "Английский"), new Language("ru", "Русский")),
+                session.getLanguages());
         var result = session.translate("  bank\n", null, "ru", MODEL_ID, true);
         assertEquals("банк", result.text());
         assertEquals("en", result.sourceLanguage());
@@ -81,14 +90,14 @@ class TranslationSessionTest {
         assertFalse(session.isSignedIn());
 
         List<Request> sent = new ArrayList<>(requests);
-        assertEquals(List.of("/v1/auth/login", "/v1/models", "/v1/translations", "/v1/translation-cost",
-                "/v1/auth/logout"), sent.stream().map(Request::path).toList());
-        assertEquals(List.of("POST", "GET", "POST", "GET", "POST"),
+        assertEquals(List.of("/v1/auth/login", "/v1/models", "/v1/languages", "/v1/translations",
+                "/v1/translation-cost", "/v1/auth/logout"), sent.stream().map(Request::path).toList());
+        assertEquals(List.of("POST", "GET", "GET", "POST", "GET", "POST"),
                 sent.stream().map(Request::method).toList());
         assertNull(sent.getFirst().authorization());
         assertEquals("alice", new JSONObject(sent.getFirst().body()).getString("username"));
-        assertEquals("Bearer access-1", sent.get(2).authorization());
-        JSONObject payload = new JSONObject(sent.get(2).body());
+        assertEquals("Bearer access-1", sent.get(3).authorization());
+        JSONObject payload = new JSONObject(sent.get(3).body());
         assertEquals("  bank\n", payload.getString("text"));
         assertEquals("ru", payload.getString("targetLanguage"));
         assertEquals(MODEL_ID, payload.getString("model"));
@@ -139,17 +148,27 @@ class TranslationSessionTest {
     @Test
     void doesNotRepeatAPaidOperationAfterAnUpstreamFailure() throws IOException {
         replies.add(new Reply(200, tokens(1)));
-        replies.add(new Reply(503, "{\"code\":\"PROVIDER_BUSY\"}"));
+        replies.add(new Reply(503, "{\"code\":\"PROVIDER_BUSY\",\"requestId\":\"0a1b2c3d\"}"));
 
         session.login("alice", "test-only-password");
         var error = assertThrows(ApiFailure.class,
                 () -> session.translate("bank", "en", "ru", MODEL_ID, false));
         assertEquals(503, error.status);
+        assertEquals("0a1b2c3d", error.requestId);
+        assertEquals("Запрос не выполнен (HTTP 503). Код запроса: 0a1b2c3d.", ClientMessages.describe(error));
         assertEquals(List.of("/v1/auth/login", "/v1/translations"),
                 requests.stream().map(Request::path).toList());
         JSONObject payload = new JSONObject(new ArrayList<>(requests).get(1).body());
         assertEquals("en", payload.getString("sourceLanguage"));
         assertFalse(payload.has("detectSourceLanguage"));
+    }
+
+    @Test
+    void formatsCostsWithFourSignificantDigits() {
+        assertEquals("0.00007235 USD", ClientMessages.usd(new BigDecimal("0.0000723456")));
+        assertEquals("1.5 USD", ClientMessages.usd(new BigDecimal("1.50000")));
+        assertEquals("0 USD", ClientMessages.usd(BigDecimal.ZERO.setScale(6)));
+        assertEquals("недоступна", ClientMessages.usd(null));
     }
 
     @Test

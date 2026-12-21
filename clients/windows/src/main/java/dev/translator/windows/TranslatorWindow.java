@@ -46,7 +46,6 @@ import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.Callable;
@@ -75,6 +74,8 @@ public final class TranslatorWindow {
     private final JCheckBox detect = WindowStyle.checkBox("Определить язык", true);
     private final JTextField sourceLanguage = new JTextField("en", 8);
     private final JTextField targetLanguage = new JTextField("ru", 8);
+    private final LanguageSuggestions sourceSuggestions = LanguageSuggestions.attach(sourceLanguage);
+    private final LanguageSuggestions targetSuggestions = LanguageSuggestions.attach(targetLanguage);
     private final JCheckBox usage = WindowStyle.checkBox("Варианты и примеры", false);
     private final JTextArea source = WindowStyle.editor(true, "Введите или вставьте текст");
     private final JTextArea output = WindowStyle.editor(false, "Здесь появится перевод");
@@ -179,7 +180,7 @@ public final class TranslatorWindow {
     private JPanel settingsPanel() {
         WindowStyle.styleField(sourceLanguage);
         WindowStyle.styleField(targetLanguage);
-        models.setPrototypeDisplayValue(new Model("", "Модель перевода", 0));
+        models.setPrototypeDisplayValue(new Model("", "Модель перевода", "", 0));
 
         JPanel fields = new JPanel(new GridBagLayout());
         fields.setOpaque(false);
@@ -278,7 +279,10 @@ public final class TranslatorWindow {
         signOut.addActionListener(event -> signOut());
         reloadModels.addActionListener(event -> loadModels());
         detect.addActionListener(event -> updateControls());
-        models.addActionListener(event -> updateControls());
+        models.addActionListener(event -> {
+            showModelDescription();
+            updateControls();
+        });
         translate.addActionListener(event -> translate());
         copy.addActionListener(event -> copyResult());
         var shortcut = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.CTRL_DOWN_MASK);
@@ -375,8 +379,26 @@ public final class TranslatorWindow {
             if (available.isEmpty()) {
                 showStatus("Для этого аккаунта нет доступных моделей.");
             }
-            loadCost();
+            loadLanguages();
         }, this::showError);
+    }
+
+    private void showModelDescription() {
+        Model model = (Model) models.getSelectedItem();
+        String description = model == null ? "" : model.description();
+        models.setToolTipText(description.isBlank() ? null : description);
+    }
+
+    private void loadLanguages() {
+        TranslationSession active = session;
+        runTask(null, active::getLanguages, available -> {
+            sourceSuggestions.setLanguages(available);
+            targetSuggestions.setLanguages(available);
+            loadCost();
+        }, error -> {
+            // Suggestions are optional: typed codes and names still work without them.
+            loadCost();
+        });
     }
 
     private void loadCost() {
@@ -433,7 +455,7 @@ public final class TranslatorWindow {
         String language = "und".equals(translation.sourceLanguage())
                 ? "не определён" : translation.sourceLanguage();
         setMetadata(resultInfo, "Язык источника: " + language + "  ·  Стоимость запроса: "
-                + usd(translation.costUsd()));
+                + ClientMessages.usd(translation.costUsd()));
         updateControls();
     }
 
@@ -558,11 +580,7 @@ public final class TranslatorWindow {
 
     private static String accountCost(Cost cost) {
         String unpriced = cost.unpricedRequests() == 0 ? "" : "  ·  без расчёта: " + cost.unpricedRequests();
-        return "Учтено по аккаунту: " + usd(cost.totalCostUsd()) + unpriced;
-    }
-
-    private static String usd(BigDecimal cost) {
-        return cost == null ? "недоступна" : cost.stripTrailingZeros().toPlainString() + " USD";
+        return "Учтено по аккаунту: " + ClientMessages.usd(cost.totalCostUsd()) + unpriced;
     }
 
     private static JPanel labeled(String label, JComponent component) {

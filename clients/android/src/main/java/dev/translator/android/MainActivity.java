@@ -143,8 +143,17 @@ public final class MainActivity extends Activity {
             models = loaded;
             screen.showModels(loaded);
             screen.workspaceStatus.setText(loaded.isEmpty() ? getString(R.string.no_models) : "");
-            loadCost();
+            loadLanguages();
         }, error -> workspaceError(activeSession, error));
+    }
+
+    private void loadLanguages() {
+        TranslationSession activeSession = session;
+        // Suggestions are optional: typed codes and names still work without them.
+        runRequest(activeSession::getLanguages, loaded -> {
+            screen.showLanguages(loaded);
+            loadCost();
+        }, error -> loadCost());
     }
 
     private void translate() {

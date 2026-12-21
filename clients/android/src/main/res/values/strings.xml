@@ -42,11 +42,11 @@
     <string name="alternatives_title">Варианты</string>
     <string name="examples_title">Примеры</string>
     <string name="example_format">%1$s\n%2$s</string>
-    <string name="request_cost">Стоимость перевода · %1$s USD</string>
+    <string name="request_cost">Стоимость перевода · %1$s</string>
     <string name="request_cost_unknown">Стоимость перевода недоступна</string>
     <string name="reload_cost">Обновить стоимость</string>
     <string name="loading_cost">Загрузка стоимости…</string>
-    <string name="account_cost">Учтено по аккаунту · %1$s USD</string>
-    <string name="account_cost_partial">Учтено по аккаунту · %1$s USD · без оценки: %2$d</string>
+    <string name="account_cost">Учтено по аккаунту · %1$s</string>
+    <string name="account_cost_partial">Учтено по аккаунту · %1$s · без оценки: %2$d</string>
     <string name="account_cost_unknown">Общая стоимость недоступна</string>
 </resources>
