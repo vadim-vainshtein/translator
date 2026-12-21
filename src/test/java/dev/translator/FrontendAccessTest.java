@@ -3,6 +3,7 @@ package dev.translator;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -40,7 +41,9 @@ import java.util.Map;
 
 @SpringBootTest(
         classes = {SecurityConfig.class, AuthController.class, FrontendAccessTest.WebApplication.class},
-        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        // This web-only context has no database, so readiness cannot include its check.
+        properties = "management.endpoint.health.group.readiness.include=readinessState")
 class FrontendAccessTest {
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -105,7 +108,7 @@ class FrontendAccessTest {
         assertThat(post(path, null, credentials).statusCode()).isEqualTo(401);
         assertThat(post(path, tokenWithScope("translate:write"), credentials).statusCode())
                 .isEqualTo(403);
-        verifyNoInteractions(auth);
+        verify(auth, never()).register(anyString(), anyString(), anyString());
 
         var created = post(path, tokenWithScope("translate:write users:create"), credentials);
         assertThat(created.statusCode()).isEqualTo(201);

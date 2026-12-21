@@ -272,7 +272,9 @@
         };
     }
 
-    function clearSession() {
+    // Only an explicit sign-out forgets the local history; an ended or failed session keeps
+    // it so the user finds it again after signing back in.
+    function clearSession({ forgetHistory = false } = {}) {
         let cleanupWarning = "";
         try {
             sessionStore.clear();
@@ -280,7 +282,7 @@
             cleanupWarning = "Не удалось удалить сохранённый вход из хранилища браузера.";
         }
         const username = state.session?.username;
-        if (username) {
+        if (forgetHistory && username) {
             clearHistory(username);
         }
         state.session = null;
@@ -824,7 +826,7 @@
         const refreshToken = state.session.refreshToken;
         state.authBusy = true;
         updateControls();
-        const cleanupWarning = clearSession();
+        const cleanupWarning = clearSession({ forgetHistory: true });
         let warning = "";
         try {
             await request("/v1/auth/logout", { body: { refreshToken } });

@@ -6,6 +6,7 @@ import dev.translator.retention.RetentionService;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroups;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 
 import java.math.BigDecimal;
@@ -15,6 +16,8 @@ import java.net.http.HttpResponse;
 
 /** Browser security headers, support IDs, health probes, shared catalogs, and retention. */
 class PlatformIntegrationTest extends IntegrationTestSupport {
+    @Autowired HealthEndpointGroups healthGroups;
+
     @LocalManagementPort
     int managementPort;
 
@@ -56,6 +59,7 @@ class PlatformIntegrationTest extends IntegrationTestSupport {
                 HttpResponse.BodyHandlers.ofString());
         assertThat(readiness.statusCode()).isEqualTo(200);
         assertThat(readiness.body()).contains("UP");
+        assertThat(healthGroups.get("readiness").isMember("db")).isTrue();
 
         var publicPort = http.send(
                 HttpRequest.newBuilder(

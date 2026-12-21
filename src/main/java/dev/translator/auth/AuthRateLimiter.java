@@ -35,21 +35,41 @@ public class AuthRateLimiter {
         increment("session:" + family);
     }
 
-    /** Rejects the attempt when any bucket already holds its limit of failures this minute. */
-    public void requireBelowFailureLimits(List<Bucket> buckets) {
+    /**
+     * Counts an attempt in every bucket before the password is checked, so concurrent guesses
+     * cannot all pass the same count. When any bucket is full the whole reservation rolls back
+     * and the attempt is refused, so refused attempts never fill the other buckets.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void reserve(List<Bucket> buckets) {
+        removeExpiredBuckets();
         for (var bucket : buckets) {
-            if (currentAttempts(bucket.name()) >= bucket.limit()) {
+            if (incrementAttempts(bucket.name(), bucket.limit()) > bucket.limit()) {
                 throw limited();
             }
         }
     }
 
-    // Separate transaction: the failure must be recorded even though the request returns 401.
+    /** Returns reserved attempts that should not count, such as a successful login. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordFailure(List<Bucket> buckets) {
-        removeExpiredBuckets();
+    public void release(List<Bucket> buckets) {
         for (var bucket : buckets) {
-            incrementAttempts(bucket.name(), bucket.limit());
+            String hash = TokenHash.sha256(bucket.name());
+            jdbc.update(
+                    """
+                    DELETE FROM auth_rate_limit
+                    WHERE client_hash = ? AND attempts <= 1
+                    """,
+                    hash);
+            jdbc.update(
+                    """
+                    UPDATE auth_rate_limit
+                    SET attempts = attempts - 1
+                    WHERE client_hash = ?
+                        AND attempts > 1
+                        AND window_started_at > clock_timestamp() - interval '1 minute'
+                    """,
+                    hash);
         }
     }
 
@@ -68,18 +88,6 @@ public class AuthRateLimiter {
     private ApiException limited() {
         return new ApiException(
                 HttpStatus.TOO_MANY_REQUESTS, "AUTH_RATE_LIMIT", "Too many authentication attempts.");
-    }
-
-    private int currentAttempts(String bucket) {
-        var attempts = jdbc.queryForList(
-                """
-                SELECT attempts FROM auth_rate_limit
-                WHERE client_hash = ?
-                    AND window_started_at > clock_timestamp() - interval '1 minute'
-                """,
-                Integer.class,
-                TokenHash.sha256(bucket));
-        return attempts.isEmpty() ? 0 : attempts.getFirst();
     }
 
     private void removeExpiredBuckets() {

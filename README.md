@@ -59,7 +59,8 @@ The database owner (`DB_USER`, default `translator`) is used only for Liquibase
 migrations and by `db-roles`. The `db-roles` service runs
 `deploy/postgres/app-role.sh`, which creates or updates the `translator_app` role
 with `DB_APP_PASSWORD`, grants it only data access (SELECT, INSERT, UPDATE, DELETE),
-and denies it the Liquibase history tables. The application connects as
+and denies it the Liquibase history tables (a migration that runs on every start
+repeats this after Liquibase creates them). The application connects as
 `translator_app`, so it cannot change the schema. When upgrading an existing
 deployment, add `DB_APP_PASSWORD` to `.env` before `docker compose up`.
 
@@ -238,13 +239,14 @@ use a separate per-account rate limit. The administrator's updated password pers
 across restarts.
 
 Authentication uses PostgreSQL-backed buckets with a base allowance of 30
-attempts/minute (`AUTH_REQUESTS_PER_MINUTE`). For an existing account only
-**failed** logins are counted, in three buckets: account and client address
-(30/minute), the whole account (300/minute), and the client address across
-accounts (300/minute). A login is refused before the password check when any of
-them is full. An attacker guessing from one address therefore cannot lock the
-account for its owner at another address, and a distributed attack is still
-capped per account. A successful login does not count. Unknown usernames share a
+attempts/minute (`AUTH_REQUESTS_PER_MINUTE`). A login for an existing account is
+counted atomically, before the password is checked, in three buckets: account and
+client address (30/minute), client address across accounts (300/minute), and all
+attempts for the account (300/minute). A successful login is returned to the first
+two, so they effectively count failures only, and a refused attempt counts in none
+of them. An attacker guessing from one address therefore cannot lock the account
+for its owner at another address, concurrent guesses cannot exceed the limits, and
+a distributed attack is still capped per account. Unknown usernames share a
 separate bucket per client address, so arbitrary names do not create arbitrary
 database buckets. Successful refresh
 admission is keyed by the verified session
@@ -283,7 +285,10 @@ Administrators (scope `users:manage`) manage accounts in the browser under
 Unknown accounts return `404 USER_NOT_FOUND`; administrator accounts cannot be
 changed this way (`409 ADMINISTRATOR_PROTECTED`). Account creation and every
 admin action are recorded in the `admin_audit` table with the acting account.
-Issued access tokens stay valid until they expire, at most `JWT_ACCESS_TOKEN_TTL`.
+Access tokens of a disabled account are rejected at once, because every request
+checks that the account is not disabled. After a password reset or session
+revocation, issued access tokens stay valid until they expire, at most
+`JWT_ACCESS_TOKEN_TTL`.
 
 Terminate HTTPS at a trusted reverse proxy in production, configure ingress body
 and slow-client timeouts, and keep the application and database off the public
@@ -492,7 +497,8 @@ daily/minute limits.
 
 Actuator runs on a separate management port (`MANAGEMENT_PORT`, default 8081)
 that should stay internal. `/actuator/health/liveness` reports the process state,
-and `/actuator/health/readiness` also checks the database. The public port does
+and `/actuator/health/readiness` also checks the database, so the container turns
+unhealthy while PostgreSQL is unreachable. The public port does
 not expose actuator endpoints.
 
 ## Database migrations

@@ -37,12 +37,31 @@ class AccountAdministrationIntegrationTest extends IntegrationTestSupport {
     }
 
     @Test
+    void successfulLoginsDoNotUseTheFailureAllowance() throws Exception {
+        createUserAndLogin("alice");
+        UUID alice = userId("alice");
+        int limit = properties.security().authRequestsPerMinute();
+        jdbc.update(
+                "INSERT INTO auth_rate_limit(client_hash, window_started_at, attempts) "
+                        + "VALUES (?, clock_timestamp(), ?)",
+                sha256("login:" + alice + ":" + OWNER),
+                limit - 1);
+
+        assertThat(authService.login("alice", userPassword, OWNER).accessToken()).isNotBlank();
+        assertLoginFails("alice", "wrong password value", OWNER, "INVALID_CREDENTIALS");
+        assertLoginFails("alice", userPassword, OWNER, "AUTH_RATE_LIMIT");
+    }
+
+    @Test
     void aDistributedAttackStillMeetsTheAccountWideCeiling() throws Exception {
         createUserAndLogin("alice");
         UUID alice = userId("alice");
         jdbc.update(
-                "INSERT INTO auth_rate_limit(client_hash, window_started_at, attempts) "
-                        + "VALUES (?, clock_timestamp(), ?)",
+                """
+                INSERT INTO auth_rate_limit(client_hash, window_started_at, attempts)
+                VALUES (?, clock_timestamp(), ?)
+                ON CONFLICT (client_hash) DO UPDATE SET attempts = excluded.attempts
+                """,
                 sha256("login-account:" + alice),
                 properties.security().authRequestsPerMinute() * 10);
 
@@ -80,9 +99,13 @@ class AccountAdministrationIntegrationTest extends IntegrationTestSupport {
         var admin = login("admin", adminPassword);
         UUID id = userId("alice");
 
+        String aliceAccess = alice.path("accessToken").asText();
+        assertThat(get(aliceAccess, "/v1/models").statusCode()).isEqualTo(200);
+
         assertThat(admin(admin, "POST", "/" + id + "/disable", null).statusCode()).isEqualTo(204);
         assertThat(auth("refresh", refreshBody(alice.path("refreshToken").asText())).statusCode())
                 .isEqualTo(401);
+        assertThat(get(aliceAccess, "/v1/models").statusCode()).isEqualTo(401);
         var refused = auth("login", credentials("alice", userPassword));
         assertThat(refused.statusCode()).isEqualTo(403);
         assertThat(refused.body()).contains("ACCOUNT_DISABLED");

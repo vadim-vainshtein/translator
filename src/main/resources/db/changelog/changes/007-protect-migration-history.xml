@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <!--
+        The runtime role receives data access through default privileges, which also cover
+        the Liquibase history tables when Liquibase creates them on a first start. Take that
+        access back on every migration run so the service can never rewrite migration history.
+    -->
+    <changeSet id="007-protect-migration-history" author="translator" runAlways="true">
+        <sql splitStatements="false"><![CDATA[
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'translator_app') THEN
+        REVOKE ALL ON databasechangelog, databasechangeloglock FROM translator_app;
+    END IF;
+END
+$$;
+        ]]></sql>
+    </changeSet>
+</databaseChangeLog>

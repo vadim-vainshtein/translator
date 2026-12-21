@@ -1,9 +1,12 @@
 package dev.translator.config;
 
+import dev.translator.auth.AuthService;
+
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ResourceLoader;
@@ -74,7 +77,9 @@ public class SecurityConfig {
     }
 
     @Bean
-    JwtDecoder jwtDecoder(TranslatorProperties properties, RSAKey key) throws Exception {
+    JwtDecoder jwtDecoder(
+            TranslatorProperties properties, RSAKey key, ObjectProvider<AuthService> accounts)
+            throws Exception {
         var security = properties.security();
         var decoder =
                 NimbusJwtDecoder.withPublicKey(key.toRSAPublicKey())
@@ -85,8 +90,21 @@ public class SecurityConfig {
                         List.of(
                                 new JwtTimestampValidator(Duration.ZERO),
                                 new JwtIssuerValidator(security.issuer()),
-                                claimsValidator(security.audience()))));
+                                claimsValidator(security.audience()),
+                                enabledAccountValidator(accounts))));
         return decoder;
+    }
+
+    // Disabling an account revokes its refresh sessions; this also stops access tokens
+    // that were issued before, instead of letting them work until they expire.
+    private OAuth2TokenValidator<Jwt> enabledAccountValidator(ObjectProvider<AuthService> accounts) {
+        return jwt -> {
+            if (!accounts.getObject().isDisabled(jwt.getSubject())) {
+                return OAuth2TokenValidatorResult.success();
+            }
+            return OAuth2TokenValidatorResult.failure(
+                    new OAuth2Error("invalid_token", "The account is disabled.", null));
+        };
     }
 
     private OAuth2TokenValidator<Jwt> claimsValidator(String audience) {

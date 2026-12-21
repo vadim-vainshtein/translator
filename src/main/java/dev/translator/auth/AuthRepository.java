@@ -88,6 +88,16 @@ public class AuthRepository {
                         user));
     }
 
+    public boolean isDisabled(UUID user) {
+        return Boolean.TRUE.equals(
+                jdbc.query(
+                        """
+                        SELECT disabled_at IS NOT NULL AS disabled FROM auth_user WHERE user_id = ?
+                        """,
+                        resultSet -> resultSet.next() && resultSet.getBoolean("disabled"),
+                        user));
+    }
+
     public List<AccountSummary> listAccounts() {
         return jdbc.query(
                 """

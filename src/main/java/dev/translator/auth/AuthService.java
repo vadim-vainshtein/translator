@@ -15,6 +15,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 @Service
 public class AuthService {
@@ -104,6 +105,17 @@ public class AuthService {
         }
     }
 
+    /** Reports whether a token subject names a disabled local account. */
+    public boolean isDisabled(String subject) {
+        UUID user;
+        try {
+            user = UUID.fromString(subject);
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
+        return repository.isDisabled(user);
+    }
+
     public Tokens login(String username, String password, String clientAddress) {
         validatePassword(password);
         var user = repository.findUser(canonical(username));
@@ -113,27 +125,31 @@ public class AuthService {
             passwords.matches(password, dummyPassword);
             throw unauthorized("Invalid username or password.");
         }
-        var buckets = loginFailureBuckets(user.id(), clientAddress);
-        limiter.requireBelowFailureLimits(buckets);
+        var failureBuckets = loginFailureBuckets(user.id(), clientAddress);
+        var attemptBucket = new AuthRateLimiter.Bucket(
+                "login-account:" + user.id(), limiter.limit() * ACCOUNT_LIMIT_FACTOR);
+        limiter.reserve(Stream.concat(failureBuckets.stream(), Stream.of(attemptBucket)).toList());
         if (!passwords.matches(password, user.passwordHash())) {
-            limiter.recordFailure(buckets);
             throw unauthorized("Invalid username or password.");
         }
+        // Successful logins do not count toward the failure buckets; the account-wide
+        // bucket keeps counting every attempt to bound sessions created by a script.
+        limiter.release(failureBuckets);
         if (user.disabled()) {
             throw accountDisabled();
         }
         return transactions.execute(status -> newSessionIfPasswordUnchanged(user));
     }
 
-    // Failures from one address lock only that address out of an account. A much higher
-    // account-wide ceiling still bounds distributed guessing without letting one client
-    // lock the owner out.
+    // Failures from one address lock only that address out of an account, and one address
+    // cannot spread failures over many accounts. A much higher account-wide ceiling on all
+    // attempts still bounds distributed guessing without letting one client lock the owner out.
     private List<AuthRateLimiter.Bucket> loginFailureBuckets(UUID user, String clientAddress) {
         int limit = limiter.limit();
         return List.of(
                 new AuthRateLimiter.Bucket("login:" + user + ":" + clientAddress, limit),
-                new AuthRateLimiter.Bucket("login-account:" + user, limit * ACCOUNT_LIMIT_FACTOR),
-                new AuthRateLimiter.Bucket("login-address:" + clientAddress, limit * ACCOUNT_LIMIT_FACTOR));
+                new AuthRateLimiter.Bucket(
+                        "login-address:" + clientAddress, limit * ACCOUNT_LIMIT_FACTOR));
     }
 
     public void changePassword(String subject, String currentPassword, String newPassword) {
