@@ -2,8 +2,9 @@
 
 Java 21 / Spring Boot 4.1.2 REST API with PostgreSQL, Liquibase migrations, JWT
 authentication, configurable model aliases, an OpenAI Responses adapter, and
-database-backed usage limits. No source text or translated text is stored in the
-database. Local accounts and refresh-token hashes are persisted separately.
+database-backed usage limits. The database stores source and translated texts only
+for the last few translations of each account (10 by default, can be turned off).
+Local accounts and refresh-token hashes are persisted separately.
 The service supports source-language detection and records estimated provider
 costs for requests with known pricing and usage.
 
@@ -481,7 +482,19 @@ process; they retain the charged reservation. Lease duration must exceed the
 provider deadline by at least 10 seconds. Defaults are a 30-second deadline and
 a 60-second lease. Minute rate limits count admitted calls, including failures.
 
-Only translation metadata is persisted for translation calls: timestamps, hashed account identifier, model and prompt
+The last 10 successful translations of each account are stored with their source and
+translated texts in `translation_history`. `TRANSLATION_HISTORY_LIMIT` changes the
+number (0–100); `0` stores no texts. Each new translation deletes the account's
+oldest entries beyond the limit, and repeating a text for the same target language
+replaces its earlier entry. After the limit is lowered or set to `0`, the retention
+job deletes the excess texts on its next run. Entries have no age limit:
+`TRANSLATION_RETENTION` does not apply to them, so they stay until newer translations
+replace them or the user clears the history. Texts are not encrypted by the application, so protect the
+database and its backups accordingly. `GET /v1/translation-history` returns the
+caller's entries, newest first, and `DELETE /v1/translation-history` removes them.
+A failure to save history is logged and does not fail the translation.
+
+Usage records contain only translation metadata: timestamps, hashed account identifier, model and prompt
 versions, languages, state, usage, estimated cost, and error code. Logs contain request IDs,
 model aliases, timing, usage, and outcomes.
 

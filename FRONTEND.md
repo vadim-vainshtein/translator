@@ -42,9 +42,13 @@ result. The server validates languages, model limits, quotas, and permissions.
 Errors the page cannot explain include the request code (`requestId`) that an
 administrator can find in the server logs.
 
-**Недавние переводы** lists the last translations of the signed-in user. The list
-is kept only in this browser's local storage and is deleted on sign-out or with
-**Очистить историю**; clicking an entry restores it without a new request.
+**Недавние переводы** lists the last translations of the signed-in account, 10 by
+default. The server stores them with their texts, so the list survives sign-out and
+follows the account to other browsers; translations made in the Windows and Android
+clients appear in it too. **Очистить историю** deletes the list from the server.
+Clicking an entry restores it without a new translation. `TRANSLATION_HISTORY_LIMIT`
+changes the number of entries, and `0` turns history off. Lists that earlier versions
+kept in the browser's local storage are deleted when the page opens.
 
 The page follows the system light or dark theme, uses at least 12px text, and
 keeps text contrast at 4.5:1 or higher.

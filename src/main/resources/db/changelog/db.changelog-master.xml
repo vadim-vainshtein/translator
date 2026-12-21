@@ -9,4 +9,5 @@
     <include file="changes/005-account-management.xml" relativeToChangelogFile="true"/>
     <include file="changes/006-quota-counters.xml" relativeToChangelogFile="true"/>
     <include file="changes/007-protect-migration-history.xml" relativeToChangelogFile="true"/>
+    <include file="changes/008-translation-history.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

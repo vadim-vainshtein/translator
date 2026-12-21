@@ -18,7 +18,7 @@ import java.util.UUID;
 /** Translation requests through the real HTTP stack and provider stand-in. */
 class TranslationIntegrationTest extends IntegrationTestSupport {
     @Test
-    void translatesThroughRealHttpAndPersistsOnlyMetadata() throws Exception {
+    void translatesThroughRealHttpAndKeepsTextsOutOfUsageRecords() throws Exception {
         var response = post(validToken("alice"), request());
         assertThat(response.statusCode()).isEqualTo(200);
         var body = json.readTree(response.body());
