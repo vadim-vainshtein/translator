@@ -199,13 +199,21 @@ class FrontendAccessTest {
                             "unused-test-key",
                             Duration.ofSeconds(1),
                             262144);
+            var anthropic =
+                    new TranslatorProperties.Anthropic(
+                            URI.create("http://localhost:1/"),
+                            null,
+                            Duration.ofSeconds(1),
+                            262144,
+                            null);
             var limits =
                     new TranslatorProperties.Limits(
                             20, 2, 200000, Duration.ofSeconds(60), 65536,
                             8, 2000000, Duration.ofSeconds(5), 16);
             var model =
                     new TranslatorProperties.Model("openai", "unused", 20000, 4096, true, null);
-            return new TranslatorProperties(security, openai, limits, Map.of("translation-fast", model));
+            return new TranslatorProperties(
+                    security, openai, anthropic, limits, Map.of("translation-fast", model));
         }
     }
 }

@@ -8,6 +8,11 @@ import java.util.List;
 public interface TranslationProvider {
     String id();
 
+    /** Whether the provider has credentials; models of an unconfigured provider are not offered. */
+    default boolean isConfigured() {
+        return true;
+    }
+
     ProviderResult translate(TranslationCommand command, TranslatorProperties.Model model);
 
     record ProviderResult(

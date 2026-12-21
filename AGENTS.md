@@ -9,8 +9,10 @@ Apply these conventions to production code, tests, and build configuration.
 - Keep controllers focused on HTTP input, validation, and response construction.
   Services coordinate application workflows and own transaction boundaries.
   Repositories own SQL, row mapping, and persistence operations.
-- Keep token generation in `TokenIssuer`, provider payload encoding and parsing
-  in `OpenAiPayload`, and HTTP transport in `OpenAiProvider`.
+- Keep token generation in `TokenIssuer`. Provider payload encoding and parsing
+  belong in `OpenAiPayload` and `AnthropicPayload`, the provider-neutral
+  translation schema and result validation in `TranslationOutput`, and HTTP
+  transport in `ProviderTransport` used by `OpenAiProvider` and `AnthropicProvider`.
 - Keep request-body admission, asynchronous upload lifecycle, and buffered
   request replay separate, following the existing filter and upload classes.
 - Use these boundaries where they clarify ownership; do not create an interface

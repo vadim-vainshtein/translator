@@ -89,7 +89,7 @@ class OpenAiProviderTest {
                         "test-key",
                         Duration.ofSeconds(1),
                         responseLimit);
-        return new OpenAiProvider(new TranslatorProperties(null, config, null, null));
+        return new OpenAiProvider(new TranslatorProperties(null, config, null, null, null));
     }
 
     @AfterEach

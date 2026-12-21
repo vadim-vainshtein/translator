@@ -27,9 +27,15 @@ translator:
     auth-requests-per-minute: ${AUTH_REQUESTS_PER_MINUTE:30}
   openai:
     base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1/}
-    api-key: ${OPENAI_API_KEY}
+    api-key: ${OPENAI_API_KEY:}
     timeout: 30s
     max-response-bytes: 262144
+  anthropic:
+    base-url: ${ANTHROPIC_BASE_URL:https://api.anthropic.com/v1/}
+    api-key: ${ANTHROPIC_API_KEY:}
+    timeout: 45s
+    max-response-bytes: 262144
+    effort: ${ANTHROPIC_EFFORT:low}
   limits:
     requests-per-minute: 20
     concurrent-requests: 2
@@ -50,6 +56,14 @@ translator:
         input-usd-per-million: 2.00
         cached-input-usd-per-million: 0.50
         output-usd-per-million: 8.00
+      "[claude-haiku-5-5]":
+        input-usd-per-million: 0.10
+        cached-input-usd-per-million: 0.01
+        output-usd-per-million: 0.50
+      "[claude-opus-5-5]":
+        input-usd-per-million: 4.00
+        cached-input-usd-per-million: 0.20
+        output-usd-per-million: 20.00
   models:
     translation-fast:
       provider: openai
@@ -62,4 +76,16 @@ translator:
       model: ${OPENAI_QUALITY_MODEL:gpt-4.1}
       max-input-bytes: 20000
       max-output-tokens: 4096
+      structured-output: true
+    claude-fast:
+      provider: anthropic
+      model: ${ANTHROPIC_FAST_MODEL:claude-haiku-5-5}
+      max-input-bytes: 20000
+      max-output-tokens: 16000
+      structured-output: true
+    claude-quality:
+      provider: anthropic
+      model: ${ANTHROPIC_QUALITY_MODEL:claude-opus-5-5}
+      max-input-bytes: 20000
+      max-output-tokens: 16000
       structured-output: true
