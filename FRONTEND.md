@@ -6,34 +6,48 @@ the existing instructions in [README.md](README.md), then open that address.
 No Node.js installation, frontend build, or separate web server is needed.
 The Maven build packages the HTML, CSS, and JavaScript with the application.
 
-Sign in with an existing account and its current password. `ADMIN_PASSWORD` sets
-the initial password for `admin`, who can use **Создать пользователя** to provision
-an account. The new user signs in separately. Usernames and passwords follow the
-API constraints, including the password limit of 72 UTF-8 bytes.
+The page opens with a sign-in form only. Sign in with an existing account and its
+current password; the workspace appears after a successful login. `ADMIN_PASSWORD`
+sets the initial password for `admin`. Usernames and passwords follow the API
+constraints, including the password limit of 72 UTF-8 bytes.
 
-While signed in, use **Сменить пароль** in the toolbar. Enter the current
-password, then enter the new password twice. A successful change signs you out
-in this tab. Sign in again with the new password.
+The toolbar holds the model, the **Варианты и примеры** switch, and the account
+menu. The menu shows the account's recorded costs in USD and contains
+**Сменить пароль** and **Выйти**. Changing the password opens a dialog that asks
+for the current password and the new one twice; a successful change signs you out
+in this tab. Administrators also see **Пользователи**, a dialog that creates
+accounts and lists existing ones with buttons to disable or enable an account,
+set a new password, and end all its sessions.
 
-Choose source and target languages from the list or select **Другой язык…** and
-enter a name. Use **Определить автоматически** to have the model identify the
-source language during translation. The result shows the detected language.
+Type a language name or code in either language field; the list suggests the
+languages returned by `/v1/languages`, and any other name is accepted as typed.
+Use **Определить автоматически** to have the model identify the source language
+during translation. The result shows the detected language.
 
-Select a model by name (grouped by provider, such as OpenAI and Claude, when the
-server offers several) and use **Перевести** or Ctrl+Enter (Command+Enter on
-macOS). The result can be copied. The arrow swaps the languages and, when the
-result fits the character limit, uses it as the next source text. In automatic
-mode, swapping is available after a language is detected.
+Select a model by name; the description next to it explains what the model is
+best for. Use **Перевести** or Ctrl+Enter (Command+Enter on macOS). The result can
+be copied. The ⇄ button swaps the languages and, when the result fits the
+character limit, uses it as the next source text. In automatic mode, swapping is
+available after a language is detected. On narrow screens the translate button
+stays at the bottom of the screen.
 
 Enable **Варианты и примеры** to see alternate meanings for ambiguous words,
 short expressions, and short standalone sentences. Usage examples appear for words
 and short expressions. The browser remembers this setting when the page is closed
 and reopened. The copy button copies the main translation.
 
-The model row shows the account's recorded costs in USD. The bottom of the
-workspace shows the cost of the current result. Costs use the provider's token
-counts and the configured rates. The interface marks unavailable costs separately.
-The server validates languages, model limits, quotas, and permissions.
+Costs use the provider's token counts and the configured rates and are shown with
+four significant digits. The workspace footer shows the cost of the current
+result. The server validates languages, model limits, quotas, and permissions.
+Errors the page cannot explain include the request code (`requestId`) that an
+administrator can find in the server logs.
+
+**Недавние переводы** lists the last translations of the signed-in user. The list
+is kept only in this browser's local storage and is deleted on sign-out or with
+**Очистить историю**; clicking an entry restores it without a new request.
+
+The page follows the system light or dark theme, uses at least 12px text, and
+keeps text contrast at 4.5:1 or higher.
 
 The browser saves the refresh token and username in local storage and restores
 the login after reloading or reopening the page. Passwords and access tokens stay
@@ -58,8 +72,10 @@ The frontend uses only same-origin API requests and self-hosted assets. No API
 key is exposed in browser code. Translation requires the running service and its
 configured provider; opening the page and signing in do not invoke the provider.
 
-The browser assets are publicly available. Account creation requires a bearer
-token with the `users:create` scope, which the server grants to `admin`.
+The browser assets are publicly available. They are served with a strict
+Content-Security-Policy, so the page must not use inline scripts or styles. Account
+creation and management require the `users:create` and `users:manage` scopes,
+which the server grants to administrator accounts.
 Use `./mvnw verify` or `.\mvnw.cmd verify` with JDK 21 and Docker for validation;
 `-Dtest=FrontendAccessTest test` checks public assets and protected routes without
 requiring Docker or a provider.

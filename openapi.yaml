@@ -27,13 +27,14 @@ paths:
     post:
       operationId: login
       summary: Authenticate a local account and issue a token pair
-      description: Creates an independent refresh-token family. Invalid username/password returns a generic 401. Existing accounts have independent per-account rate limits; unknown usernames use a separate per-address bucket.
+      description: Creates an independent refresh-token family. Invalid username/password returns a generic 401 and a disabled account returns 403 ACCOUNT_DISABLED. Failed logins of an existing account are limited per account and address, per account, and per address; unknown usernames use a separate per-address bucket.
       security: []
       requestBody: {$ref: '#/components/requestBodies/Credentials'}
       responses:
         '200': {$ref: '#/components/responses/Tokens'}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
         '408': {$ref: '#/components/responses/Error'}
         '413': {$ref: '#/components/responses/Error'}
         '415': {$ref: '#/components/responses/Error'}
@@ -117,11 +118,122 @@ paths:
                   required: [id, name, provider, maxInputBytes]
                   properties:
                     id: {type: string, description: Alias to send in translation requests, example: translation-fast}
-                    name: {type: string, description: Configured model name for display, example: gpt-4.1-mini}
+                    name: {type: string, description: Human-readable name for display, example: GPT — быстрая}
+                    description: {type: string, description: What the model is best for; may be empty}
                     provider: {type: string}
                     maxInputBytes: {type: integer}
         '401': {description: Missing or invalid bearer token}
         '403': {description: Required scope missing}
+  /v1/languages:
+    get:
+      operationId: listLanguages
+      summary: List suggested languages
+      description: Requires the translate:write scope. Translation requests also accept other language codes and names.
+      responses:
+        '200':
+          description: Suggested languages with Russian names
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [code, name]
+                  properties:
+                    code: {type: string, example: en}
+                    name: {type: string, example: Английский}
+        '401': {description: Missing or invalid bearer token}
+        '403': {description: Required scope missing}
+  /v1/admin/users:
+    get:
+      operationId: listUsers
+      summary: List accounts
+      description: Requires the users:manage scope.
+      responses:
+        '200':
+          description: Accounts ordered by username
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, username, createdAt, disabled, administrator, activeSessions]
+                  properties:
+                    id: {type: string, format: uuid}
+                    username: {type: string}
+                    createdAt: {type: string, format: date-time}
+                    disabled: {type: boolean}
+                    administrator: {type: boolean}
+                    activeSessions: {type: integer, format: int64, minimum: 0}
+        '401': {description: Missing or invalid bearer token}
+        '403': {description: Required users:manage scope missing}
+  /v1/admin/users/{user}/disable:
+    post:
+      operationId: disableUser
+      summary: Block sign-in for an account and end all its sessions
+      description: Requires the users:manage scope. Administrator accounts cannot be disabled.
+      parameters: [{$ref: '#/components/parameters/User'}]
+      responses:
+        '204': {description: Done}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {description: Missing or invalid bearer token}
+        '403': {description: Required users:manage scope missing}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+  /v1/admin/users/{user}/enable:
+    post:
+      operationId: enableUser
+      summary: Allow sign-in for a disabled account
+      description: Requires the users:manage scope.
+      parameters: [{$ref: '#/components/parameters/User'}]
+      responses:
+        '204': {description: Done}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {description: Missing or invalid bearer token}
+        '403': {description: Required users:manage scope missing}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+  /v1/admin/users/{user}/password:
+    post:
+      operationId: resetUserPassword
+      summary: Set a new password for an account and end all its sessions
+      description: Requires the users:manage scope.
+      parameters: [{$ref: '#/components/parameters/User'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [newPassword]
+              properties:
+                newPassword: {type: string, format: password, minLength: 12, maxLength: 72, description: At most 72 UTF-8 bytes}
+      responses:
+        '204': {description: Done}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {description: Missing or invalid bearer token}
+        '403': {description: Required users:manage scope missing}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+  /v1/admin/users/{user}/revoke-sessions:
+    post:
+      operationId: revokeUserSessions
+      summary: End all refresh sessions of an account
+      description: Requires the users:manage scope. Issued access tokens remain valid until they expire.
+      parameters: [{$ref: '#/components/parameters/User'}]
+      responses:
+        '204': {description: Done}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {description: Missing or invalid bearer token}
+        '403': {description: Required users:manage scope missing}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
   /v1/translation-cost:
     get:
       operationId: getTranslationCost
@@ -209,6 +321,12 @@ paths:
         '503': {$ref: '#/components/responses/Error'}
         '504': {$ref: '#/components/responses/Error'}
 components:
+  parameters:
+    User:
+      name: user
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
   requestBodies:
     Credentials:
       required: true
@@ -261,18 +379,23 @@ components:
             type: object
             required: [accessToken, tokenType, expiresIn, refreshToken, refreshExpiresIn]
             properties:
-              accessToken: {type: string, description: RS256 JWT with issuer, audience, stable UUID subject, expiry and translate:write scope}
+              accessToken: {type: string, description: 'RS256 JWT with issuer, audience, stable UUID subject, expiry, and scopes'}
               tokenType: {type: string, enum: [Bearer]}
-              expiresIn: {type: integer, format: int64, minimum: 1, example: 900}
+              expiresIn: {type: integer, format: int64, minimum: 1, example: 300}
               refreshToken: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
               refreshExpiresIn: {type: integer, format: int64, minimum: 0, example: 2592000}
     Error:
       description: Request rejected or translation unavailable; code identifies the failure.
+      headers:
+        X-Request-Id:
+          description: Request code, also present in server log lines for this request
+          schema: {type: string}
       content:
         application/json:
           schema:
             type: object
-            required: [code, message]
+            required: [code, message, requestId]
             properties:
               code: {type: string}
               message: {type: string}
+              requestId: {type: string, description: Same value as the X-Request-Id header, example: 3f9a12c0}
