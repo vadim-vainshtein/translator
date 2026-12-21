@@ -11,7 +11,8 @@ spring:
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/translator}
     username: ${DB_USER:translator}
-    password: ${DB_PASSWORD}
+    # A separate least-privileged runtime role is optional outside Compose.
+    password: ${DB_APP_PASSWORD:${DB_PASSWORD}}
   liquibase:
     change-log: classpath:db/changelog/db.changelog-master.xml
   jackson:

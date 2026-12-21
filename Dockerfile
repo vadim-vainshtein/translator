@@ -20,8 +20,9 @@ COPY --from=build --chown=translator:translator \
 
 USER translator
 EXPOSE 8080
+# Readiness includes the database; the management port is not published.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
-    CMD test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
-        --max-time 3 http://127.0.0.1:8080/v1/models)" = 401
+    CMD curl --silent --fail --max-time 3 http://127.0.0.1:8081/actuator/health/readiness \
+        > /dev/null || exit 1
 
 ENTRYPOINT ["java", "-jar", "/app/translator.jar"]

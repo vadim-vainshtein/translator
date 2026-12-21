@@ -5,40 +5,78 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-roles:
+        condition: service_completed_successfully
     environment:
       PORT: 8080
       DB_URL: jdbc:postgresql://postgres:5432/translator
-      DB_USER: translator
-      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in your shell or .env}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in your shell or .env}
+      # Runtime queries use a role limited to reading and writing rows.
+      DB_USER: translator_app
+      # Migrations run as the database owner.
+      SPRING_LIQUIBASE_USER: translator
       JWT_PRIVATE_KEY_LOCATION: file:/run/secrets/jwt-private-key
       JWT_ISSUER: ${JWT_ISSUER:-translator}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-translator-api}
-      JWT_ACCESS_TOKEN_TTL: ${JWT_ACCESS_TOKEN_TTL:-15m}
+      JWT_ACCESS_TOKEN_TTL: ${JWT_ACCESS_TOKEN_TTL:-5m}
       JWT_REFRESH_TOKEN_TTL: ${JWT_REFRESH_TOKEN_TTL:-30d}
       AUTH_REQUESTS_PER_MINUTE: ${AUTH_REQUESTS_PER_MINUTE:-30}
       GLOBAL_CONCURRENT_REQUESTS: ${GLOBAL_CONCURRENT_REQUESTS:-8}
       GLOBAL_DAILY_TOKENS: ${GLOBAL_DAILY_TOKENS:-2000000}
       REQUEST_BODY_TIMEOUT: ${REQUEST_BODY_TIMEOUT:-5s}
       CONCURRENT_REQUEST_BODIES: ${CONCURRENT_REQUEST_BODIES:-16}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      CONCURRENT_AUTH_BODIES: ${CONCURRENT_AUTH_BODIES:-16}
+      TRANSLATION_RETENTION: ${TRANSLATION_RETENTION:-90d}
+      FORWARD_HEADERS_STRATEGY: ${FORWARD_HEADERS_STRATEGY:-none}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127\.0\.0\.1|0:0:0:0:0:0:0:1}
       OPENAI_FAST_MODEL: ${OPENAI_FAST_MODEL:-gpt-4.1-mini}
       OPENAI_QUALITY_MODEL: ${OPENAI_QUALITY_MODEL:-gpt-4.1}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_FAST_MODEL: ${ANTHROPIC_FAST_MODEL:-claude-haiku-5-5}
       ANTHROPIC_QUALITY_MODEL: ${ANTHROPIC_QUALITY_MODEL:-claude-opus-5-5}
       ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT-low}
+    # Secrets are files under /run/secrets, read by name; they never enter the
+    # container environment.
     secrets:
       - jwt-private-key
+      - source: db-app-password
+        target: DB_APP_PASSWORD
+      - source: db-password
+        target: spring.liquibase.password
+      - source: admin-password
+        target: ADMIN_PASSWORD
+      - source: openai-api-key
+        target: OPENAI_API_KEY
+      - source: anthropic-api-key
+        target: ANTHROPIC_API_KEY
     ports:
       - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-8080}:8080"
+  db-roles:
+    image: postgres:17-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: translator
+      PGDATABASE: translator
+    entrypoint: ["sh", "/scripts/app-role.sh"]
+    volumes:
+      - ./deploy/postgres:/scripts:ro
+    secrets:
+      - source: db-password
+        target: DB_PASSWORD
+      - source: db-app-password
+        target: DB_APP_PASSWORD
+    restart: "no"
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: translator
       POSTGRES_USER: translator
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in your shell or .env}
+      POSTGRES_PASSWORD_FILE: /run/secrets/DB_PASSWORD
+    secrets:
+      - source: db-password
+        target: DB_PASSWORD
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -51,5 +89,15 @@ services:
 secrets:
   jwt-private-key:
     environment: JWT_PRIVATE_KEY
+  db-password:
+    environment: DB_PASSWORD
+  db-app-password:
+    environment: DB_APP_PASSWORD
+  admin-password:
+    environment: ADMIN_PASSWORD
+  openai-api-key:
+    environment: OPENAI_API_KEY
+  anthropic-api-key:
+    environment: ANTHROPIC_API_KEY
 volumes:
   postgres-data:
