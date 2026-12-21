@@ -19,7 +19,8 @@ Choose source and target languages from the list or select **Другой язы
 enter a name. Use **Определить автоматически** to have the model identify the
 source language during translation. The result shows the detected language.
 
-Select a model by name and use **Перевести** or Ctrl+Enter (Command+Enter on
+Select a model by name (grouped by provider, such as OpenAI and Claude, when the
+server offers several) and use **Перевести** or Ctrl+Enter (Command+Enter on
 macOS). The result can be copied. The arrow swaps the languages and, when the
 result fits the character limit, uses it as the next source text. In automatic
 mode, swapping is available after a language is detected.

@@ -312,6 +312,23 @@
         }
     }
 
+    const providerLabels = { openai: "OpenAI", anthropic: "Claude (Anthropic)" };
+
+    function modelOptions(models) {
+        const providers = [...new Set(models.map((model) => model.provider))];
+        if (providers.length < 2) {
+            return models.map((model) => new Option(model.name, model.id));
+        }
+        return providers.map((provider) => {
+            const group = document.createElement("optgroup");
+            group.label = providerLabels[provider] ?? provider;
+            group.append(...models
+                .filter((model) => model.provider === provider)
+                .map((model) => new Option(model.name, model.id)));
+            return group;
+        });
+    }
+
     async function loadModels() {
         const models = await authenticatedRequest("/v1/models");
         if (!Array.isArray(models) || models.some((model) => !model?.id || !model.name
@@ -320,7 +337,7 @@
         }
         const previous = ui.model.value;
         state.models = models;
-        ui.model.replaceChildren(...models.map((model) => new Option(model.name, model.id)));
+        ui.model.replaceChildren(...modelOptions(models));
         if (models.some((model) => model.id === previous)) {
             ui.model.value = previous;
         }

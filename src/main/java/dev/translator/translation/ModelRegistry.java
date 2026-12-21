@@ -17,9 +17,9 @@ public class ModelRegistry {
     private final Map<String, TranslationProvider> providers;
 
     public ModelRegistry(TranslatorProperties properties, List<TranslationProvider> providers) {
-        this.models = Map.copyOf(properties.models());
         this.providers = indexProviders(providers);
-        validateModelProviders();
+        validateModelProviders(properties.models());
+        this.models = configuredModels(properties.models());
     }
 
     private Map<String, TranslationProvider> indexProviders(List<TranslationProvider> providers) {
@@ -32,12 +32,26 @@ public class ModelRegistry {
         return Map.copyOf(byId);
     }
 
-    private void validateModelProviders() {
-        for (var model : models.values()) {
+    private void validateModelProviders(Map<String, TranslatorProperties.Model> configured) {
+        for (var model : configured.values()) {
             if (!providers.containsKey(model.provider())) {
                 throw new IllegalStateException("Model references an unavailable provider");
             }
         }
+    }
+
+    private Map<String, TranslatorProperties.Model> configuredModels(
+            Map<String, TranslatorProperties.Model> configured) {
+        var available = new HashMap<String, TranslatorProperties.Model>();
+        for (var entry : configured.entrySet()) {
+            if (providers.get(entry.getValue().provider()).isConfigured()) {
+                available.put(entry.getKey(), entry.getValue());
+            }
+        }
+        if (available.isEmpty()) {
+            throw new IllegalStateException("No model uses a provider with a configured API key");
+        }
+        return Map.copyOf(available);
     }
 
     public TranslatorProperties.Model select(String alias, Authentication authentication) {

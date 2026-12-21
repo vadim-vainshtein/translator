@@ -24,7 +24,9 @@ One-time setup:
 
 1. Copy `.env.example` to `.env` (`Copy-Item .env.example .env` in PowerShell,
    or `cp .env.example .env` on macOS/Linux).
-2. Set `DB_PASSWORD`, `ADMIN_PASSWORD`, and `OPENAI_API_KEY` in `.env`.
+2. Set `DB_PASSWORD` and `ADMIN_PASSWORD` in `.env`, plus at least one provider
+   key: `OPENAI_API_KEY` for OpenAI models, `ANTHROPIC_API_KEY` for Claude models,
+   or both.
 3. Generate a persistent PKCS#8 RSA signing key. For example, this Docker command
    prints a new key without installing OpenSSL locally:
 
@@ -292,7 +294,18 @@ defaults to `false`.
 Model aliases are `translation-fast` and `translation-quality`, mapped to
 `gpt-4.1-mini` and `gpt-4.1` by default. Set `OPENAI_FAST_MODEL` and
 `OPENAI_QUALITY_MODEL` for models available to your OpenAI project that support
-Responses and strict JSON-schema output. These defaults are baselines, not a
+Responses and strict JSON-schema output.
+
+Claude models use the aliases `claude-fast` and `claude-quality`, mapped to
+`claude-haiku-5-5` and `claude-opus-5-5` by default. Set `ANTHROPIC_API_KEY` to
+enable them (create a key in the [Claude Console](https://platform.claude.com/settings/keys)),
+and `ANTHROPIC_FAST_MODEL` / `ANTHROPIC_QUALITY_MODEL` to choose other Claude models
+that support structured outputs, such as `claude-sonnet-5-5`. Add pricing under
+`translator.pricing.models` when you pick a model without default rates.
+`ANTHROPIC_BASE_URL` overrides the API endpoint (default `https://api.anthropic.com/v1/`).
+
+Models whose provider has no API key are hidden from `/v1/models` and rejected as
+`UNKNOWN_MODEL`; the service refuses to start when no provider key is set. These defaults are baselines, not a
 claim that they are optimal for every language pair. Evaluate quality and latency
 with representative texts before release.
 
@@ -358,9 +371,15 @@ aliases to provider configuration; `TranslationService` validates, reserves quot
 calls the adapter, and records metadata. Add a provider by implementing the port
 and expanding configuration validation for the new provider/capabilities.
 
-The OpenAI adapter sends trusted instructions separately from JSON-encoded source
-text, uses strict structured output, sends `store: false`, and has no tools,
-conversation state, or automatic retries. Redirects are disabled. The configured
+The OpenAI and Claude adapters send trusted instructions separately from JSON-encoded
+source text (the Claude adapter uses the `system` field of the Messages API, API version
+`2026-10-21`), use JSON-schema structured output, and have no tools,
+conversation state, or automatic retries. The OpenAI adapter also sends
+`store: false`. Claude's HTTP 429 and 529 (overloaded) map to `PROVIDER_BUSY`.
+A Claude response that stops for `max_tokens` is reported as incomplete. Claude
+models think adaptively, and thinking shares the output budget, so the adapter sends
+`output_config.effort` from `ANTHROPIC_EFFORT` (default `low`; empty omits it for
+older models without effort support) and the Claude aliases allow 16000 output tokens. Redirects are disabled. The configured
 deadline covers receipt of the entire response, which is also size limited.
 Refusals, incomplete generations, malformed output, duplicate JSON properties,
 and extra output fields are rejected. API responses do not expose upstream error
@@ -470,11 +489,12 @@ $env:MAVEN_USER_HOME = Join-Path (Get-Location) '.m2'
 .\mvnw.cmd -B -ntp "-Dmaven.repo.local=$env:MAVEN_USER_HOME" verify
 ```
 
-Adapter tests use a local HTTP stand-in for OpenAI, including timeout, malformed
+Adapter tests use a local HTTP stand-in for OpenAI and Claude, including timeout, malformed
 JSON, refusal, truncation, HTTP errors, oversized output, and outbound prompt/schema
-checks. No real OpenAI key or paid API call is needed. To run only those adapter
-tests without Docker: `./mvnw -Dtest=OpenAiProviderTest test`.
+checks. No real OpenAI or Anthropic key or paid API call is needed. To run only those adapter
+tests without Docker: `./mvnw -Dtest='OpenAiProviderTest,AnthropicProviderTest' test`.
 
 Relevant upstream documentation: [OpenAI text generation](https://developers.openai.com/api/docs/guides/text),
 [structured output](https://developers.openai.com/api/docs/guides/structured-outputs),
+[Claude structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs),
 and [OWASP prompt-injection prevention](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html).
