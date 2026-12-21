@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="005-account-management" author="translator">
+        <sql splitStatements="true"><![CDATA[
+ALTER TABLE auth_user
+    ADD COLUMN disabled_at timestamptz,
+    ADD COLUMN administrator boolean NOT NULL DEFAULT false;
+-- Only the bootstrapped account identity is an administrator, never a username.
+UPDATE auth_user SET administrator = true WHERE user_id = 'd93f4879-c7e8-4248-a68f-62a44f8ea818';
+CREATE TABLE admin_audit (
+    audit_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    actor varchar(255) NOT NULL,
+    action varchar(40) NOT NULL,
+    target_user_id uuid,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX admin_audit_created ON admin_audit(created_at);
+CREATE INDEX auth_refresh_family_expires ON auth_refresh_family(expires_at);
+        ]]></sql>
+    </changeSet>
+</databaseChangeLog>

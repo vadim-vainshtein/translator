@@ -43,7 +43,7 @@ final class TranslatorHttp {
             }
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) {
-                throw new ApiFailure(status, errorCode(connection.getErrorStream()));
+                throw apiFailure(status, connection.getErrorStream());
             }
             return status == 204 ? null : readJson(connection.getInputStream());
         } finally {
@@ -83,15 +83,18 @@ final class TranslatorHttp {
         }
     }
 
-    private static String errorCode(InputStream stream) {
+    private static ApiFailure apiFailure(int status, InputStream stream) {
         if (stream == null) {
-            return "";
+            return new ApiFailure(status, "", "");
         }
         try {
-            return readJson(stream) instanceof JSONObject body ? body.optString("code", "") : "";
+            if (readJson(stream) instanceof JSONObject body) {
+                return new ApiFailure(status, body.optString("code", ""), body.optString("requestId", ""));
+            }
         } catch (IOException error) {
-            return "";
+            // An unreadable error body still reports the HTTP status.
         }
+        return new ApiFailure(status, "", "");
     }
 
     private static URI serverUri(String input, TranslationSession.LocalHttp localHttp) {
@@ -138,11 +141,13 @@ final class TranslatorHttp {
     static final class ApiFailure extends IOException {
         final int status;
         final String code;
+        final String requestId;
 
-        ApiFailure(int status, String code) {
+        ApiFailure(int status, String code, String requestId) {
             super("HTTP " + status);
             this.status = status;
             this.code = code;
+            this.requestId = requestId;
         }
     }
 

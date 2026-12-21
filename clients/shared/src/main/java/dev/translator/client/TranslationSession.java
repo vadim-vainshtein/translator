@@ -16,7 +16,9 @@ import java.util.concurrent.TimeUnit;
 public final class TranslationSession {
     public enum LocalHttp { DISABLED, LOOPBACK, ANDROID_EMULATOR }
 
-    public record Model(String id, String name, int maxInputBytes) {}
+    public record Model(String id, String name, String description, int maxInputBytes) {}
+
+    public record Language(String code, String name) {}
 
     public record Cost(BigDecimal totalCostUsd, long unpricedRequests) {}
 
@@ -109,13 +111,33 @@ public final class TranslationSession {
                 if (maxInputBytes <= 0) {
                     throw new InvalidResponse();
                 }
-                models.add(new Model(requiredString(model.get("id")), requiredString(model.get("name")),
+                models.add(new Model(
+                        requiredString(model.get("id")),
+                        requiredString(model.get("name")),
+                        model.optString("description", ""),
                         maxInputBytes));
             }
         } catch (JSONException | ArithmeticException error) {
             throw new InvalidResponse();
         }
         return Collections.unmodifiableList(models);
+    }
+
+    public synchronized List<Language> getLanguages() throws IOException {
+        Object response = authenticatedRequest("/v1/languages", null);
+        var languages = new ArrayList<Language>();
+        try {
+            JSONArray array = array(response);
+            for (int index = 0; index < array.length(); index++) {
+                JSONObject language = array.getJSONObject(index);
+                languages.add(new Language(
+                        requiredString(language.get("code")),
+                        requiredString(language.get("name"))));
+            }
+        } catch (JSONException error) {
+            throw new InvalidResponse();
+        }
+        return Collections.unmodifiableList(languages);
     }
 
     public synchronized Cost getCost() throws IOException {

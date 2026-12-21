@@ -16,9 +16,9 @@ import java.util.Map;
 
 class ModelRegistryTest {
     private static final TranslatorProperties.Model OPENAI_MODEL =
-            new TranslatorProperties.Model("openai", "gpt-test", 20000, 4096, true, null);
+            new TranslatorProperties.Model("openai", "gpt-test", 20000, 4096, true, null, null, null);
     private static final TranslatorProperties.Model CLAUDE_MODEL =
-            new TranslatorProperties.Model("anthropic", "claude-test", 20000, 8192, true, null);
+            new TranslatorProperties.Model("anthropic", "claude-test", 20000, 8192, true, null, null, null);
 
     private final Authentication user = new TestingAuthenticationToken("user", "unused");
 

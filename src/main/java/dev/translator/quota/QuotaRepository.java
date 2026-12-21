@@ -10,12 +10,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 @Repository
 public class QuotaRepository {
+    private static final String GLOBAL_SCOPE = "*";
+
     private final JdbcTemplate jdbc;
 
     public QuotaRepository(JdbcTemplate jdbc) {
@@ -50,49 +55,81 @@ public class QuotaRepository {
                 now);
     }
 
-    public Usage accountUsage(String account, OffsetDateTime now, OffsetDateTime day) {
-        var counts =
-                jdbc.queryForMap(
-                        """
-                        SELECT count(*) FILTER (WHERE created_at > ?) AS recent,
-                               count(*) FILTER (WHERE status = 'RUNNING' AND lease_expires_at > ?) AS running,
-                               coalesce(sum(charged_tokens) FILTER (WHERE created_at >= ?), 0) AS tokens
-                        FROM translation_request
-                        WHERE account_id = ? AND (created_at >= ? OR status = 'RUNNING')
-                        """,
-                        now.minusMinutes(1),
-                        now,
-                        day,
-                        account,
-                        day.minusMinutes(1));
-        return new Usage(
-                count(counts, "recent"), count(counts, "running"), count(counts, "tokens"));
+    public Usage accountUsage(String account, OffsetDateTime now, LocalDate day) {
+        long recent = jdbc.queryForObject(
+                """
+                SELECT count(*) FROM translation_request
+                WHERE account_id = ? AND created_at > ?
+                """,
+                Long.class,
+                account,
+                now.minusMinutes(1));
+        long running = jdbc.queryForObject(
+                """
+                SELECT count(*) FROM translation_request
+                WHERE account_id = ? AND status = 'RUNNING' AND lease_expires_at > ?
+                """,
+                Long.class,
+                account,
+                now);
+        return new Usage(recent, running, chargedTokens(account, day));
     }
 
-    public Usage globalUsage(OffsetDateTime now, OffsetDateTime day) {
-        var counts =
-                jdbc.queryForMap(
-                        """
-                        SELECT count(*) FILTER (WHERE status = 'RUNNING' AND lease_expires_at > ?) AS running,
-                               coalesce(sum(charged_tokens) FILTER (WHERE created_at >= ?), 0) AS tokens
-                        FROM translation_request WHERE created_at >= ? OR status = 'RUNNING'
-                        """,
-                        now,
-                        day,
-                        day);
-        return new Usage(0, count(counts, "running"), count(counts, "tokens"));
+    public Usage globalUsage(OffsetDateTime now, LocalDate day) {
+        long running = jdbc.queryForObject(
+                """
+                SELECT count(*) FROM translation_request
+                WHERE status = 'RUNNING' AND lease_expires_at > ?
+                """,
+                Long.class,
+                now);
+        return new Usage(0, running, chargedTokens(GLOBAL_SCOPE, day));
+    }
+
+    private long chargedTokens(String scope, LocalDate day) {
+        var tokens = jdbc.queryForList(
+                """
+                SELECT charged_tokens FROM quota_usage_day WHERE scope = ? AND usage_day = ?
+                """,
+                Long.class,
+                scope,
+                day);
+        return tokens.isEmpty() ? 0 : tokens.getFirst();
+    }
+
+    // Callers keep the deployment-before-account order used by admission locks.
+    private void addChargedTokens(String account, LocalDate day, long tokens) {
+        for (String scope : List.of(GLOBAL_SCOPE, account)) {
+            jdbc.update(
+                    """
+                    INSERT INTO quota_usage_day(scope, usage_day, charged_tokens) VALUES (?, ?, ?)
+                    ON CONFLICT (scope, usage_day) DO UPDATE SET
+                        charged_tokens = quota_usage_day.charged_tokens + EXCLUDED.charged_tokens
+                    """,
+                    scope,
+                    day,
+                    tokens);
+        }
     }
 
     public CostSummary costSummary(String account) {
         return jdbc.queryForObject(
                 """
-                SELECT coalesce(sum(cost_usd), 0) AS total_cost_usd,
-                       count(*) FILTER (WHERE cost_usd IS NULL) AS unpriced_requests
-                FROM translation_request
-                WHERE account_id = ? AND status <> 'RUNNING'
+                SELECT coalesce(a.archived_cost_usd, 0) + coalesce(r.cost_usd, 0) AS total_cost_usd,
+                       coalesce(a.archived_unpriced_requests, 0) + coalesce(r.unpriced, 0)
+                           AS unpriced_requests
+                FROM (SELECT 1) AS one
+                LEFT JOIN quota_account a ON a.account_id = ?
+                LEFT JOIN (
+                    SELECT sum(cost_usd) AS cost_usd,
+                           count(*) FILTER (WHERE cost_usd IS NULL) AS unpriced
+                    FROM translation_request
+                    WHERE account_id = ? AND status <> 'RUNNING'
+                ) r ON true
                 """,
                 (row, rowNumber) -> new CostSummary(
                         row.getBigDecimal("total_cost_usd"), row.getLong("unpriced_requests")),
+                account,
                 account);
     }
 
@@ -124,30 +161,64 @@ public class QuotaRepository {
                 now,
                 leaseExpires,
                 reserved);
+        addChargedTokens(account, utcDay(now), reserved);
     }
 
     public void success(UUID requestId, ProviderResult result, BigDecimal costUsd) {
+        var previous = lockRequest(requestId);
+        if (previous == null) {
+            return;
+        }
         // Admission time anchors charging to its original day, even across midnight.
         // Record late provider usage without reopening an expired quota lease.
         ProviderUsage usage = result.usage();
+        Long reported = chargedTokens(usage);
+        boolean running = "RUNNING".equals(previous.status());
+        long charged = running && reported != null ? reported : previous.chargedTokens();
         jdbc.update(
                 """
                 UPDATE translation_request
                 SET status = CASE WHEN status = 'RUNNING' THEN 'SUCCEEDED' ELSE status END,
                     completed_at = CASE WHEN status = 'RUNNING' THEN clock_timestamp() ELSE completed_at END,
-                    charged_tokens = CASE WHEN status = 'RUNNING'
-                        THEN coalesce(CAST(? AS bigint), charged_tokens) ELSE charged_tokens END,
+                    charged_tokens = ?,
                     input_tokens = ?, output_tokens = ?, cached_input_tokens = ?, cost_usd = ?,
                     source_language = coalesce(?, source_language)
-                WHERE request_id = ? AND status IN ('RUNNING', 'EXPIRED')
+                WHERE request_id = ?
                 """,
-                chargedTokens(usage),
+                charged,
                 usage.inputTokens(),
                 usage.outputTokens(),
                 usage.cachedInputTokens(),
                 costUsd,
                 result.detectedSourceLanguage(),
                 requestId);
+        if (charged != previous.chargedTokens()) {
+            addChargedTokens(
+                    previous.account(),
+                    utcDay(previous.createdAt()),
+                    charged - previous.chargedTokens());
+        }
+    }
+
+    private LockedRequest lockRequest(UUID requestId) {
+        var requests = jdbc.query(
+                """
+                SELECT account_id, created_at, status, charged_tokens FROM translation_request
+                WHERE request_id = ? AND status IN ('RUNNING', 'EXPIRED')
+                FOR UPDATE
+                """,
+                (row, number) ->
+                        new LockedRequest(
+                                row.getString("account_id"),
+                                row.getObject("created_at", OffsetDateTime.class),
+                                row.getString("status"),
+                                row.getLong("charged_tokens")),
+                requestId);
+        return requests.isEmpty() ? null : requests.getFirst();
+    }
+
+    public static LocalDate utcDay(OffsetDateTime time) {
+        return time.withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
     }
 
     public void failure(UUID requestId, String code, ProviderUsage usage, BigDecimal costUsd) {
@@ -184,4 +255,7 @@ public class QuotaRepository {
     }
 
     public record Usage(long recent, long running, long tokens) {}
+
+    private record LockedRequest(
+            String account, OffsetDateTime createdAt, String status, long chargedTokens) {}
 }

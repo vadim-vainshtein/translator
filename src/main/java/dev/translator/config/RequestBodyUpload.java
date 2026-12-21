@@ -104,7 +104,7 @@ final class RequestBodyUpload implements AsyncListener, ReadListener {
     private void fail(int status, String code, String message) throws IOException {
         if (finished.compareAndSet(false, true)) {
             try {
-                RequestSizeFilter.reject(response, status, code, message);
+                RequestSizeFilter.reject(request, response, status, code, message);
             } finally {
                 async.complete();
             }

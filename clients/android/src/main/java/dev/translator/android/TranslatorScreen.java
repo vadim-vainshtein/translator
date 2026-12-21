@@ -7,7 +7,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.AutoCompleteTextView;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -16,12 +18,13 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import dev.translator.client.ClientMessages;
 import dev.translator.client.TranslationSession.Cost;
 import dev.translator.client.TranslationSession.Example;
+import dev.translator.client.TranslationSession.Language;
 import dev.translator.client.TranslationSession.Model;
 import dev.translator.client.TranslationSession.Translation;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -36,8 +39,8 @@ final class TranslatorScreen extends ScrollView {
     final Spinner model;
     final Button reloadModels;
     final CheckBox autoDetect;
-    final EditText sourceLanguage;
-    final EditText targetLanguage;
+    final AutoCompleteTextView sourceLanguage;
+    final AutoCompleteTextView targetLanguage;
     final EditText sourceText;
     final CheckBox includeUsage;
     final Button translate;
@@ -51,7 +54,9 @@ final class TranslatorScreen extends ScrollView {
     private final LinearLayout login;
     private final LinearLayout workspace;
     private final LinearLayout resultSection;
+    private final TextView modelDescription;
     private final TextView languagePair;
+    private List<Model> shownModels = Collections.emptyList();
     private final TextView requestCost;
     private final TextView alternativesTitle;
     private final TextView alternatives;
@@ -97,13 +102,23 @@ final class TranslatorScreen extends ScrollView {
         model = new Spinner(context, Spinner.MODE_DROPDOWN);
         label(workspace, R.string.model_label, model);
         workspace.addView(model);
+        modelDescription = textView(workspace, android.R.style.TextAppearance_Material_Caption);
+        model.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                showModelDescription(position);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+                showModelDescription(-1);
+            }
+        });
         showModels(Collections.emptyList());
         reloadModels = button(workspace, R.string.reload_models);
         autoDetect = checkBox(workspace, R.string.auto_detect, true);
-        sourceLanguage = input(workspace, R.string.source_label, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        sourceLanguage.setHint(R.string.language_hint);
-        targetLanguage = input(workspace, R.string.target_label, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        targetLanguage.setHint(R.string.language_hint);
+        sourceLanguage = languageInput(workspace, R.string.source_label);
+        targetLanguage = languageInput(workspace, R.string.target_label);
         sourceText = multilineInput(workspace);
         includeUsage = checkBox(workspace, R.string.include_usage, false);
         translate = button(workspace, R.string.translate);
@@ -158,7 +173,17 @@ final class TranslatorScreen extends ScrollView {
         scrollTo(0, 0);
     }
 
+    void showLanguages(List<Language> languages) {
+        List<String> names = new ArrayList<>(languages.size());
+        for (Language language : languages) {
+            names.add(language.name());
+        }
+        sourceLanguage.setAdapter(languageAdapter(names));
+        targetLanguage.setAdapter(languageAdapter(names));
+    }
+
     void showModels(List<Model> models) {
+        shownModels = new ArrayList<>(models);
         List<String> names = new ArrayList<>(models.size());
         for (Model entry : models) {
             names.add(entry.name());
@@ -170,6 +195,18 @@ final class TranslatorScreen extends ScrollView {
             getContext(), android.R.layout.simple_spinner_item, names);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         model.setAdapter(adapter);
+        showModelDescription(model.getSelectedItemPosition());
+    }
+
+    private void showModelDescription(int position) {
+        boolean known = position >= 0 && position < shownModels.size();
+        String description = known ? shownModels.get(position).description() : "";
+        modelDescription.setText(description);
+        modelDescription.setVisibility(description.isEmpty() ? GONE : VISIBLE);
+    }
+
+    private ArrayAdapter<String> languageAdapter(List<String> names) {
+        return new ArrayAdapter<>(getContext(), android.R.layout.simple_dropdown_item_1line, names);
     }
 
     void showTranslation(Translation translation) {
@@ -185,9 +222,9 @@ final class TranslatorScreen extends ScrollView {
         }
         showOptional(examplesTitle, examples, String.join("\n\n", exampleLines));
 
-        BigDecimal cost = translation.costUsd();
-        requestCost.setText(cost == null ? context.getString(R.string.request_cost_unknown)
-            : context.getString(R.string.request_cost, formatCost(cost)));
+        requestCost.setText(translation.costUsd() == null
+            ? context.getString(R.string.request_cost_unknown)
+            : context.getString(R.string.request_cost, ClientMessages.usd(translation.costUsd())));
         resultSection.setVisibility(VISIBLE);
         post(() -> smoothScrollTo(0, workspace.getTop() + resultSection.getTop()));
     }
@@ -202,7 +239,7 @@ final class TranslatorScreen extends ScrollView {
     }
 
     void showCost(Cost cost) {
-        String total = formatCost(cost.totalCostUsd());
+        String total = ClientMessages.usd(cost.totalCostUsd());
         Context context = getContext();
         accountCost.setText(cost.unpricedRequests() == 0
             ? context.getString(R.string.account_cost, total)
@@ -268,6 +305,18 @@ final class TranslatorScreen extends ScrollView {
         return field;
     }
 
+    private AutoCompleteTextView languageInput(LinearLayout parent, int labelText) {
+        AutoCompleteTextView field = new AutoCompleteTextView(getContext());
+        field.setSingleLine(true);
+        field.setThreshold(1);
+        field.setHint(R.string.language_hint);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        label(parent, labelText, field);
+        parent.addView(field);
+        return field;
+    }
+
     private EditText multilineInput(LinearLayout parent) {
         EditText field = new EditText(getContext());
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -316,10 +365,6 @@ final class TranslatorScreen extends ScrollView {
         title.setVisibility(visibility);
         view.setVisibility(visibility);
         view.setText(text);
-    }
-
-    private static String formatCost(BigDecimal cost) {
-        return cost.stripTrailingZeros().toPlainString();
     }
 
     private int dp(int pixels) {

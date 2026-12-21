@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Перевод текста с выбором языка и AI-модели.">
+    <meta name="color-scheme" content="light dark">
     <title>Переводчик</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="/app.css">
@@ -14,100 +15,50 @@
     <div class="page-shell">
         <main aria-label="Переводчик">
             <section id="auth-panel" class="auth-panel" aria-labelledby="auth-title">
-                <div class="auth-heading">
-                    <h2 id="auth-title">Войдите, чтобы переводить</h2>
-                    <p>Используйте свой аккаунт переводчика.</p>
-                </div>
+                <h1 id="auth-title">Переводчик</h1>
+                <p class="auth-lead">Войдите в свой аккаунт, чтобы переводить.</p>
                 <form id="auth-form" class="auth-form" method="post">
                     <div class="field">
                         <label for="username">Имя пользователя</label>
                         <input id="username" name="username" autocomplete="username" required
                                pattern="[A-Za-z0-9_]{3,64}" minlength="3" maxlength="64"
-                               placeholder="Например, alex" aria-describedby="credentials-hint">
+                               aria-describedby="credentials-hint">
                     </div>
                     <div class="field">
                         <label for="password">Пароль</label>
                         <input id="password" name="password" type="password" autocomplete="current-password"
-                               required minlength="12" maxlength="72" placeholder="Не менее 12 символов"
-                               aria-describedby="credentials-hint">
+                               required minlength="12" maxlength="72" aria-describedby="credentials-hint">
                     </div>
-                    <button id="auth-submit" class="button button-primary" type="submit">Войти <span aria-hidden="true">↗</span></button>
+                    <button id="auth-submit" class="button button-primary" type="submit">Войти</button>
                 </form>
-                <div class="auth-footer">
-                    <span id="credentials-hint">Имя: 3–64 латинских символа, цифры или _. Пароль: от 12 символов, до 72 байт.</span>
-                </div>
-            </section>
-            <p id="auth-message" class="message" role="alert" hidden></p>
-
-            <section id="create-user-panel" class="auth-panel" aria-labelledby="create-user-title" hidden>
-                <div class="auth-heading">
-                    <h2 id="create-user-title">Создать пользователя</h2>
-                    <p>Новый пользователь сможет войти со своим именем и паролем.</p>
-                </div>
-                <form id="create-user-form" class="auth-form" method="post">
-                    <div class="field">
-                        <label for="new-username">Имя пользователя</label>
-                        <input id="new-username" autocomplete="off" required
-                               pattern="[A-Za-z0-9_]{3,64}" minlength="3" maxlength="64"
-                               aria-describedby="new-credentials-hint">
-                    </div>
-                    <div class="field">
-                        <label for="new-password">Пароль</label>
-                        <input id="new-password" type="password" autocomplete="new-password"
-                               required minlength="12" maxlength="72" aria-describedby="new-credentials-hint">
-                    </div>
-                    <button id="create-user-submit" class="button button-primary" type="submit">Создать</button>
-                </form>
-                <div class="auth-footer">
-                    <span id="new-credentials-hint">Имя: 3–64 латинских символа, цифры или _. Пароль: от 12 символов, до 72 байт.</span>
-                </div>
-                <p id="create-user-message" class="message" role="status" hidden></p>
+                <p id="credentials-hint" class="hint">Имя: 3–64 латинских буквы, цифры или _. Пароль: от 12 символов.</p>
+                <p id="auth-message" class="message" role="alert" hidden></p>
             </section>
 
-            <section id="change-password-panel" class="auth-panel" aria-labelledby="change-password-title" hidden>
-                <div class="auth-heading">
-                    <h2 id="change-password-title">Сменить пароль</h2>
-                    <p>После смены пароля войдите в аккаунт заново.</p>
-                </div>
-                <form id="change-password-form" class="auth-form change-password-form" method="post">
-                    <div class="field">
-                        <label for="current-password">Текущий пароль</label>
-                        <input id="current-password" type="password" autocomplete="current-password"
-                               required minlength="12" maxlength="72">
-                    </div>
-                    <div class="field">
-                        <label for="replacement-password">Новый пароль</label>
-                        <input id="replacement-password" type="password" autocomplete="new-password"
-                               required minlength="12" maxlength="72" aria-describedby="change-password-hint">
-                    </div>
-                    <div class="field">
-                        <label for="confirm-password">Повторите новый пароль</label>
-                        <input id="confirm-password" type="password" autocomplete="new-password"
-                               required minlength="12" maxlength="72">
-                    </div>
-                    <button id="change-password-submit" class="button button-primary" type="submit">Сохранить</button>
-                </form>
-                <div class="auth-footer">
-                    <span id="change-password-hint">Пароль: от 12 символов, до 72 байт.</span>
-                </div>
-                <p id="change-password-message" class="message" role="alert" hidden></p>
-            </section>
-
-            <section class="workspace" aria-label="Перевод текста">
+            <section id="workspace" class="workspace" aria-label="Перевод текста" hidden>
                 <div class="workspace-toolbar">
                     <div class="model-field">
-                        <span class="model-icon" aria-hidden="true">✦</span>
                         <label for="model">Модель</label>
-                        <select id="model" disabled><option value="">Войдите для выбора модели</option></select>
-                        <button id="reload-models" class="text-button" type="button" hidden
+                        <select id="model" disabled><option value="">Загрузка…</option></select>
+                        <span id="model-description" class="model-description"></span>
+                        <button id="reload-models" class="text-button" type="button"
                                 aria-label="Обновить модели и стоимость">Обновить</button>
                     </div>
-                    <div class="toolbar-actions">
-                        <span id="total-cost" class="cost" role="status" hidden></span>
-                        <button id="change-password" class="button button-quiet" type="button" hidden
-                                aria-controls="change-password-panel" aria-expanded="false">Сменить пароль</button>
-                        <button id="logout" class="button button-quiet" type="button" hidden>Выйти</button>
-                    </div>
+                    <label class="toggle">
+                        <input id="include-usage" type="checkbox">
+                        Варианты и примеры
+                    </label>
+                    <details id="account-menu" class="account-menu">
+                        <summary id="account-summary" class="button button-quiet">Аккаунт</summary>
+                        <div class="account-menu-panel">
+                            <p id="total-cost" class="cost" role="status"></p>
+                            <button id="manage-users" class="menu-item" type="button" hidden
+                                    aria-controls="users-dialog">Пользователи</button>
+                            <button id="change-password" class="menu-item" type="button"
+                                    aria-controls="change-password-dialog">Сменить пароль</button>
+                            <button id="logout" class="menu-item" type="button">Выйти</button>
+                        </div>
+                    </details>
                 </div>
 
                 <div class="translation-panels">
@@ -116,21 +67,17 @@
                             <div class="language-field">
                                 <div id="manual-source">
                                     <label class="language-label" for="source-language">Исходный язык</label>
-                                    <select id="source-language"></select>
-                                    <input id="custom-source-language" class="custom-language" maxlength="80"
-                                           aria-label="Название исходного языка" placeholder="Название языка" hidden>
+                                    <input id="source-language" class="language-input" list="language-options"
+                                           maxlength="80" autocomplete="off" spellcheck="false">
                                 </div>
                                 <p id="detected-language" class="detected-language" role="status" hidden></p>
-                                <label class="detection-toggle">
+                                <label class="toggle">
                                     <input id="detect-source-language" type="checkbox">
                                     Определить автоматически
                                 </label>
-                                <label class="usage-toggle">
-                                    <input id="include-usage" type="checkbox">
-                                    Варианты и примеры
-                                </label>
                             </div>
-                            <button id="swap" class="icon-button" type="button" aria-label="Поменять языки местами" title="Поменять языки местами">⇄</button>
+                            <button id="swap" class="icon-button" type="button" aria-label="Поменять языки местами"
+                                    title="Поменять языки местами">⇄</button>
                         </div>
                         <label for="source-text" class="visually-hidden">Текст для перевода</label>
                         <textarea id="source-text" maxlength="10000" dir="auto" spellcheck="true"
@@ -146,16 +93,14 @@
                         <div class="panel-header">
                             <div class="language-field">
                                 <label id="target-heading" class="language-label" for="target-language">Язык перевода</label>
-                                <select id="target-language"></select>
-                                <input id="custom-target-language" class="custom-language" maxlength="80"
-                                       aria-label="Название языка перевода" placeholder="Название языка" hidden>
+                                <input id="target-language" class="language-input" list="language-options"
+                                       maxlength="80" autocomplete="off" spellcheck="false">
                             </div>
-                            <span class="result-badge">ПЕРЕВОД</span>
                         </div>
                         <div>
                             <label for="result-text" class="visually-hidden">Результат перевода</label>
-                            <textarea id="result-text" readonly dir="auto" placeholder="Здесь появится перевод"
-                                      aria-describedby="result-status"></textarea>
+                            <textarea id="result-text" class="result-text" readonly dir="auto"
+                                      placeholder="Здесь появится перевод" aria-describedby="result-status"></textarea>
                             <div id="translation-details" class="translation-details" hidden>
                                 <section aria-labelledby="alternatives-heading" hidden>
                                     <h3 id="alternatives-heading">Варианты перевода</h3>
@@ -169,28 +114,89 @@
                         </div>
                         <div class="panel-footer">
                             <span id="result-status" role="status">Готов к работе</span>
-                            <button id="copy" class="text-button" type="button" disabled>Копировать <span aria-hidden="true">⧉</span></button>
+                            <button id="copy" class="text-button" type="button" disabled>Копировать</button>
                         </div>
                     </section>
                 </div>
+                <datalist id="language-options"></datalist>
                 <div class="workspace-footer">
                     <div class="input-help">
                         <p id="input-limit">До 10 000 символов. Лимит в байтах зависит от модели.</p>
-                        <span id="shortcut-hint">Ctrl + Enter для перевода</span>
+                        <p id="shortcut-hint">Ctrl + Enter — перевести</p>
                         <p id="request-cost" class="cost" role="status" hidden></p>
                     </div>
                     <button id="translate" class="button button-primary translate-button" type="button" disabled>
-                        Перевести <span aria-hidden="true">→</span>
+                        Перевести
                     </button>
                 </div>
             </section>
             <p id="translation-message" class="message" role="alert" hidden></p>
 
+            <section id="history-panel" class="history-panel" aria-labelledby="history-title" hidden>
+                <div class="history-header">
+                    <h2 id="history-title">Недавние переводы</h2>
+                    <button id="clear-history" class="text-button" type="button">Очистить историю</button>
+                </div>
+                <p class="hint">Хранятся только в этом браузере и удаляются при выходе.</p>
+                <ul id="history-list" class="history-list"></ul>
+            </section>
+
             <footer class="footer">
-                <span><span class="footer-dot" aria-hidden="true"></span> AI-перевод</span>
                 <span id="session-status">Вход сохраняется между запусками.</span>
             </footer>
         </main>
     </div>
+
+    <dialog id="change-password-dialog" class="dialog" aria-labelledby="change-password-title">
+        <form id="change-password-form" class="dialog-form" method="post">
+            <h2 id="change-password-title">Сменить пароль</h2>
+            <p class="hint">После смены пароля войдите в аккаунт заново.</p>
+            <div class="field">
+                <label for="current-password">Текущий пароль</label>
+                <input id="current-password" type="password" autocomplete="current-password"
+                       required minlength="12" maxlength="72">
+            </div>
+            <div class="field">
+                <label for="replacement-password">Новый пароль</label>
+                <input id="replacement-password" type="password" autocomplete="new-password"
+                       required minlength="12" maxlength="72" aria-describedby="change-password-hint">
+            </div>
+            <div class="field">
+                <label for="confirm-password">Повторите новый пароль</label>
+                <input id="confirm-password" type="password" autocomplete="new-password"
+                       required minlength="12" maxlength="72">
+            </div>
+            <p id="change-password-hint" class="hint">От 12 символов, не больше 72 байт.</p>
+            <p id="change-password-message" class="message" role="alert" hidden></p>
+            <div class="dialog-actions">
+                <button id="change-password-cancel" class="button button-quiet" type="button">Отмена</button>
+                <button id="change-password-submit" class="button button-primary" type="submit">Сохранить</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="users-dialog" class="dialog dialog-wide" aria-labelledby="users-title">
+        <div class="dialog-form">
+            <div class="dialog-heading">
+                <h2 id="users-title">Пользователи</h2>
+                <button id="users-close" class="button button-quiet" type="button">Закрыть</button>
+            </div>
+            <form id="create-user-form" class="create-user-form" method="post">
+                <div class="field">
+                    <label for="new-username">Имя нового пользователя</label>
+                    <input id="new-username" autocomplete="off" required
+                           pattern="[A-Za-z0-9_]{3,64}" minlength="3" maxlength="64">
+                </div>
+                <div class="field">
+                    <label for="new-password">Пароль</label>
+                    <input id="new-password" type="password" autocomplete="new-password"
+                           required minlength="12" maxlength="72">
+                </div>
+                <button id="create-user-submit" class="button button-primary" type="submit">Создать</button>
+            </form>
+            <p id="create-user-message" class="message" role="status" hidden></p>
+            <ul id="user-list" class="user-list" aria-live="polite"></ul>
+        </div>
+    </dialog>
 </body>
 </html>

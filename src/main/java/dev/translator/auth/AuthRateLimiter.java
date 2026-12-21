@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -34,15 +35,59 @@ public class AuthRateLimiter {
         increment("session:" + family);
     }
 
+    /**
+     * Counts an attempt in every bucket before the password is checked, so concurrent guesses
+     * cannot all pass the same count. When any bucket is full the whole reservation rolls back
+     * and the attempt is refused, so refused attempts never fill the other buckets.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void reserve(List<Bucket> buckets) {
+        removeExpiredBuckets();
+        for (var bucket : buckets) {
+            if (incrementAttempts(bucket.name(), bucket.limit()) > bucket.limit()) {
+                throw limited();
+            }
+        }
+    }
+
+    /** Returns reserved attempts that should not count, such as a successful login. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void release(List<Bucket> buckets) {
+        for (var bucket : buckets) {
+            String hash = TokenHash.sha256(bucket.name());
+            jdbc.update(
+                    """
+                    DELETE FROM auth_rate_limit
+                    WHERE client_hash = ? AND attempts <= 1
+                    """,
+                    hash);
+            jdbc.update(
+                    """
+                    UPDATE auth_rate_limit
+                    SET attempts = attempts - 1
+                    WHERE client_hash = ?
+                        AND attempts > 1
+                        AND window_started_at > clock_timestamp() - interval '1 minute'
+                    """,
+                    hash);
+        }
+    }
+
+    public int limit() {
+        return limit;
+    }
+
     private void increment(String bucket) {
         removeExpiredBuckets();
-        int attempts = incrementAttempts(bucket);
+        int attempts = incrementAttempts(bucket, limit);
         if (attempts > limit) {
-            throw new ApiException(
-                    HttpStatus.TOO_MANY_REQUESTS,
-                    "AUTH_RATE_LIMIT",
-                    "Too many authentication attempts.");
+            throw limited();
         }
+    }
+
+    private ApiException limited() {
+        return new ApiException(
+                HttpStatus.TOO_MANY_REQUESTS, "AUTH_RATE_LIMIT", "Too many authentication attempts.");
     }
 
     private void removeExpiredBuckets() {
@@ -53,7 +98,7 @@ public class AuthRateLimiter {
                 """);
     }
 
-    private int incrementAttempts(String bucket) {
+    private int incrementAttempts(String bucket, int bucketLimit) {
         return jdbc.queryForObject(
                 """
                 INSERT INTO auth_rate_limit(client_hash, window_started_at, attempts)
@@ -71,6 +116,8 @@ public class AuthRateLimiter {
                 """,
                 Integer.class,
                 TokenHash.sha256(bucket),
-                limit);
+                bucketLimit);
     }
+
+    public record Bucket(String name, int limit) {}
 }

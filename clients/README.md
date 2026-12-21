@@ -1,10 +1,12 @@
 # Windows and Android clients
 
 Both applications use the same authenticated Translator REST API as the browser.
-They let you select a model, enter language codes or names, detect the source
-language automatically, and request alternatives and examples. You can copy the
-main translation and see the estimated cost of the last result and the recorded
-total for your account. The interface is in Russian.
+They let you select a model (with its description), enter language codes or names
+with suggestions from the server's language list, detect the source language
+automatically, and request alternatives and examples. You can copy the main
+translation and see the estimated cost of the last result and the recorded total
+for your account, rounded to four significant digits. Errors that the apps cannot
+explain show the server's request code for the logs. The interface is in Russian.
 
 Start the server using the [backend instructions](../README.md) and sign in with
 an existing account. Use the browser interface to create accounts as an administrator
@@ -17,7 +19,7 @@ The existing server refresh-session lifetime applies, 30 days by default. An
 expired or revoked session requires another sign-in. A lost refresh response
 also requires sign-in because the single-use token may already have been consumed.
 The apps accept server origins such as `https://translator.example:8443`.
-The OpenAI key stays on the server.
+Provider API keys stay on the server.
 
 ## Windows
 

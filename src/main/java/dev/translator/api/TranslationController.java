@@ -1,6 +1,7 @@
 package dev.translator.api;
 
 import dev.translator.quota.CostSummary;
+import dev.translator.translation.LanguageCatalog;
 import dev.translator.translation.ModelRegistry;
 import dev.translator.translation.TranslationCommand;
 import dev.translator.translation.TranslationLanguage;
@@ -35,6 +36,11 @@ public class TranslationController {
     @GetMapping(value = "/models", produces = MediaType.APPLICATION_JSON_VALUE)
     public List<ModelRegistry.ModelView> models(JwtAuthenticationToken authentication) {
         return models.available(authentication);
+    }
+
+    @GetMapping(value = "/languages", produces = MediaType.APPLICATION_JSON_VALUE)
+    public List<LanguageCatalog.Language> languages() {
+        return LanguageCatalog.languages();
     }
 
     @GetMapping(value = "/translation-cost", produces = MediaType.APPLICATION_JSON_VALUE)

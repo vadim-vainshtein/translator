@@ -24,8 +24,8 @@ One-time setup:
 
 1. Copy `.env.example` to `.env` (`Copy-Item .env.example .env` in PowerShell,
    or `cp .env.example .env` on macOS/Linux).
-2. Set `DB_PASSWORD` and `ADMIN_PASSWORD` in `.env`, plus at least one provider
-   key: `OPENAI_API_KEY` for OpenAI models, `ANTHROPIC_API_KEY` for Claude models,
+2. Set `DB_PASSWORD`, `DB_APP_PASSWORD`, and `ADMIN_PASSWORD` in `.env`, plus at
+   least one provider key: `OPENAI_API_KEY` for OpenAI models, `ANTHROPIC_API_KEY` for Claude models,
    or both.
 3. Generate a persistent PKCS#8 RSA signing key. For example, this Docker command
    prints a new key without installing OpenSSL locally:
@@ -47,14 +47,29 @@ docker compose up -d --build --wait
 ```
 
 The API is available at `http://localhost:8080`. Compose waits for PostgreSQL,
-then application startup and its HTTP health check. The check expects the normal
-`401` from `/v1/models` without credentials and does not call OpenAI. Liquibase
-applies migrations automatically, then the service creates the `admin` account
-using `ADMIN_PASSWORD` if it has not already been provisioned.
+then the one-shot `db-roles` service, then application startup and its readiness
+probe. The probe reads `/actuator/health/readiness` on the management port 8081,
+which is not published; it checks the database and does not call a provider.
+Liquibase applies migrations automatically, then the service creates the `admin`
+account using `ADMIN_PASSWORD` if it has not already been provisioned.
+`ADMIN_PASSWORD` is read only while the account is missing, so it can be emptied
+after the first start.
 
-Compose passes the database password, administrator password, and provider key at runtime;
-the signing key is mounted read-only at `/run/secrets/jwt-private-key` using a
-[Compose environment-backed secret](https://docs.docker.com/reference/compose-file/secrets/).
+The database owner (`DB_USER`, default `translator`) is used only for Liquibase
+migrations and by `db-roles`. The `db-roles` service runs
+`deploy/postgres/app-role.sh`, which creates or updates the `translator_app` role
+with `DB_APP_PASSWORD`, grants it only data access (SELECT, INSERT, UPDATE, DELETE),
+and denies it the Liquibase history tables (a migration that runs on every start
+repeats this after Liquibase creates them). The application connects as
+`translator_app`, so it cannot change the schema. When upgrading an existing
+deployment, add `DB_APP_PASSWORD` to `.env` before `docker compose up`.
+
+Every secret (database passwords, administrator password, provider keys, and the
+signing key) reaches the containers as a read-only file under `/run/secrets` using
+[Compose environment-backed secrets](https://docs.docker.com/reference/compose-file/secrets/),
+never as a container environment variable. Spring reads them through
+`spring.config.import: configtree:/run/secrets/` (`SECRETS_DIRECTORY` changes the
+directory).
 The build context contains only the wrapper, POM, and application sources, keeping
 `.env`, signing keys, Git data, and local caches out of image layers. `.env` is
 ignored by Git; restrict access to it and back it up securely. Keep secrets in
@@ -79,8 +94,8 @@ docker compose down
 and `.env` to reuse accounts, refresh tokens, usage data, and signing key after an
 update. Do not add `--volumes` to `down` unless you intend to delete the database.
 Changing `DB_PASSWORD` in `.env` does not change an already initialized PostgreSQL
-role's password; update that role separately before switching the configured
-password. The container build skips tests; run the validation suite below before
+owner's password; update that role separately before switching the configured
+password. `DB_APP_PASSWORD` is reapplied to `translator_app` on every start. The container build skips tests; run the validation suite below before
 deploying changes.
 
 ## Run locally with Maven
@@ -163,11 +178,11 @@ digits, or underscores, are case insensitive, and are stored lowercase. Password
 are 12–72 characters and at most 72 UTF-8 bytes; they are hashed using BCrypt
 with cost 12. Invalid login credentials return the same generic 401 response for
 an unknown account and an incorrect password. Duplicate usernames return 409.
-Issued tokens receive `translate:write`. Login and refresh for `admin` also grant
-`users:create`. Clients cannot request scopes. Additional model-specific scopes
+Issued tokens receive `translate:write`. Login and refresh for administrator
+accounts also grant `users:create` and `users:manage`. Clients cannot request scopes. Additional model-specific scopes
 still deny access unless a trusted token grants them.
 
-Access tokens expire after 15 minutes by default (`JWT_ACCESS_TOKEN_TTL`, allowed
+Access tokens expire after 5 minutes by default (`JWT_ACCESS_TOKEN_TTL`, allowed
 1 minute–1 hour). Verification uses the local public key and requires RS256,
 exact issuer, configured audience, nonblank subject, and expiration. Expiration
 and `nbf` are checked without clock skew; synchronize instance clocks. The JWT
@@ -223,30 +238,65 @@ password, or the service returns `400 PASSWORD_UNCHANGED`. Password-change attem
 use a separate per-account rate limit. The administrator's updated password persists
 across restarts.
 
-Authentication uses separate PostgreSQL-backed buckets, each allowing 30
-attempts/minute (`AUTH_REQUESTS_PER_MINUTE`). Existing-account login attempts are
-keyed by the account's stable UUID, independent of the client address and username
-case. Unknown usernames share a separate bucket per direct client address, so
-arbitrary names do not create arbitrary database buckets. Successful refresh
+Authentication uses PostgreSQL-backed buckets with a base allowance of 30
+attempts/minute (`AUTH_REQUESTS_PER_MINUTE`). A login for an existing account is
+counted atomically, before the password is checked, in three buckets: account and
+client address (30/minute), client address across accounts (300/minute), and all
+attempts for the account (300/minute). A successful login is returned to the first
+two, so they effectively count failures only, and a refused attempt counts in none
+of them. An attacker guessing from one address therefore cannot lock the account
+for its owner at another address, concurrent guesses cannot exceed the limits, and
+a distributed attack is still capped per account. Unknown usernames share a
+separate bucket per client address, so arbitrary names do not create arbitrary
+database buckets. Successful refresh
 admission is keyed by the verified session
 family, while invalid refresh probes use a separate address bucket. Replay
 revocation is checked before session throttling. Logout remains available for
 revocation even when other authentication buckets are exhausted.
 
-Excess requests return `429 AUTH_RATE_LIMIT`. Unrelated failed logins or invalid
-refreshes cannot consume another account's login/session allowance, including
-behind a proxy or NAT. Forwarded headers are not trusted. Unknown-name failures
-still group by a proxy's address; configure trusted per-client ingress
-throttling as an additional deployment defense. Attempts against the same known
-account share its login allowance across addresses; refresh/logout allow an
-existing client to retain or terminate its session during a login attack.
-The initial auth implementation retains account/family/token rows for replay
-detection; an operational retention policy may remove expired families and their
-tokens, but must retain unexpired families and consumed members until expiry.
+Excess requests return `429 AUTH_RATE_LIMIT`. Refresh/logout allow an existing
+client to retain or terminate its session during a login attack.
+
+The client address is the direct TCP peer by default, and forwarded headers are
+ignored. Behind a reverse proxy every client would share the proxy's address, so
+set `FORWARD_HEADERS_STRATEGY=native` and `TRUSTED_PROXIES` to a regular
+expression matching the proxy addresses. Tomcat then takes the client address
+from `X-Forwarded-For` only when the request comes from a trusted proxy. Never
+enable this without a proxy that overwrites the header, since clients could
+otherwise choose their own address.
+
+Ended refresh sessions are deleted 7 days after they expire or are revoked
+(`translator.retention.ended-sessions`); unexpired families and their consumed
+tokens stay for replay detection.
+
+### Account administration
+
+Administrators (scope `users:manage`) manage accounts in the browser under
+**Аккаунт → Пользователи** or through the admin API:
+
+| Request | Effect |
+| --- | --- |
+| `GET /v1/admin/users` | Lists accounts with `disabled`, `administrator`, and active session count |
+| `POST /v1/admin/users/{id}/disable` | Blocks sign-in and ends all sessions (`403 ACCOUNT_DISABLED` on login) |
+| `POST /v1/admin/users/{id}/enable` | Allows sign-in again |
+| `POST /v1/admin/users/{id}/password` | Sets `{"newPassword": "..."}` and ends all sessions |
+| `POST /v1/admin/users/{id}/revoke-sessions` | Ends all refresh sessions |
+
+Unknown accounts return `404 USER_NOT_FOUND`; administrator accounts cannot be
+changed this way (`409 ADMINISTRATOR_PROTECTED`). Account creation and every
+admin action are recorded in the `admin_audit` table with the acting account.
+Access tokens of a disabled account are rejected at once, because every request
+checks that the account is not disabled. After a password reset or session
+revocation, issued access tokens stay valid until they expire, at most
+`JWT_ACCESS_TOKEN_TTL`.
 
 Terminate HTTPS at a trusted reverse proxy in production, configure ingress body
 and slow-client timeouts, and keep the application and database off the public
 network. The API uses bearer tokens in the Authorization header, not cookies.
+The browser client keeps its refresh token in `localStorage`, so every response
+carries a strict Content-Security-Policy (scripts only from the same origin, no
+inline code, no framing), `Referrer-Policy: no-referrer`, and a restrictive
+`Permissions-Policy` to limit the damage an injected script could do.
 CORS is not enabled; serve a browser client from the same origin or explicitly
 configure permitted origins for your deployment.
 
@@ -278,7 +328,8 @@ curl http://localhost:8080/v1/translation-cost \
 }
 ```
 
-Each translation is independent. Use a language code or a name such as
+`GET /v1/languages` returns suggested `{code, name}` pairs with Russian names that
+clients show as suggestions. Each translation is independent. Use a language code or a name such as
 `Нидерландский` for either language. To detect the source language, pass
 `"detectSourceLanguage": true` and omit `sourceLanguage` from the request. The
 response's `sourceLanguage` then contains the model's detected code or name.
@@ -309,7 +360,10 @@ Models whose provider has no API key are hidden from `/v1/models` and rejected a
 claim that they are optimal for every language pair. Evaluate quality and latency
 with representative texts before release.
 
-The models endpoint returns an array of `{id, name, provider, maxInputBytes}` records.
+The models endpoint returns an array of `{id, name, description, provider, maxInputBytes}`
+records. `name` and `description` are human-readable texts configured with
+`display-name` and `description` for each model; the provider's model name is not
+exposed.
 Models can have a `required-scope` in application configuration; those models are
 hidden from and denied to users without that extra scope. Use `name` for display
 and send `id` as `model` in translation requests.
@@ -336,7 +390,9 @@ these shared ceilings. Set both for the deployment's actual provider budget;
 token limits are conservative usage bounds, not currency-denominated billing.
 
 Request bodies use Servlet nonblocking reads, hold at most 16 admission slots per
-instance (`CONCURRENT_REQUEST_BODIES`), and have a total 5-second upload deadline
+instance for translations (`CONCURRENT_REQUEST_BODIES`) and a separate 16 for
+sign-in, password, and account requests (`CONCURRENT_AUTH_BODIES`), so slow
+translation uploads cannot block signing in, and have a total 5-second upload deadline
 (`REQUEST_BODY_TIMEOUT`, 100ms–30s, subject to the container's timeout-check
 granularity). The deadline does not extend when another byte arrives and ends
 before provider processing. Slots remain held through request completion to bound
@@ -346,16 +402,20 @@ reading a body. Declared oversized bodies are rejected immediately, and chunked
 bodies are limited while streaming. Tomcat body swallowing is disabled so rejected
 incomplete uploads do not tie up workers; rejected requests close the connection.
 
-Errors use `{ "code": "...", "message": "..." }`, except framework-generated
-401/403 responses (standard Spring Security bearer-token responses).
+Errors use `{ "code": "...", "message": "...", "requestId": "..." }`, except
+framework-generated 401/403 responses (standard Spring Security bearer-token
+responses). Every response carries the same 8-character `X-Request-Id` header, and
+log lines of the request include it, so a user can quote the code shown in the
+client to find the request in the logs.
 
 | Status | Typical code or meaning |
 | --- | --- |
-| 400 | `INVALID_REQUEST`, `UNKNOWN_MODEL`, `UNSUPPORTED_LANGUAGE` |
-| 401 | Missing, expired, or invalid JWT |
-| 403 | Missing scope; `MODEL_FORBIDDEN` for model-specific denial |
+| 400 | `INVALID_REQUEST`, `UNKNOWN_MODEL`, `UNSUPPORTED_LANGUAGE`, `PASSWORD_UNCHANGED` |
+| 401 | Missing, expired, or invalid JWT; `INVALID_CREDENTIALS` |
+| 403 | Missing scope; `MODEL_FORBIDDEN`; `ACCOUNT_DISABLED`; `INVALID_CURRENT_PASSWORD` |
+| 404 | `NOT_FOUND`, `USER_NOT_FOUND` |
 | 408 | `REQUEST_TIMEOUT` for an incomplete/slow request body |
-| 409 | `USERNAME_UNAVAILABLE` when a username is taken or reserved |
+| 409 | `USERNAME_UNAVAILABLE`, `ADMINISTRATOR_PROTECTED` |
 | 413 | `REQUEST_TOO_LARGE`, `TEXT_TOO_LARGE` |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` |
 | 422 | `TRANSLATION_REFUSED` |
@@ -399,7 +459,10 @@ privacy requirements before sending sensitive documents.
 ## PostgreSQL usage accounting
 
 Admission locks the deployment-wide quota row, then the account row, checks both
-sets of limits, and inserts a request reservation in one transaction. This works
+sets of limits, and inserts a request reservation in one transaction. Daily token
+use is read from per-day counters (`quota_usage_day`, one row per account and one
+for the whole deployment) that admission and completion update, so a check reads
+two rows instead of summing the day's requests under the global lock. This works
 across multiple application instances sharing the database. The account
 key is SHA-256 of trusted issuer plus subject; no user-provided account ID is used.
 Rejected requests do not invoke the provider or create usage rows.
@@ -420,9 +483,23 @@ a 60-second lease. Minute rate limits count admitted calls, including failures.
 
 Only translation metadata is persisted for translation calls: timestamps, hashed account identifier, model and prompt
 versions, languages, state, usage, estimated cost, and error code. Logs contain request IDs,
-model aliases, timing, usage, and outcomes. Metadata retention/archival is an
-operational follow-up; the MVP retains it until an operator applies a retention
-policy. Keep any cleanup policy long enough to preserve active daily/minute limits.
+model aliases, timing, usage, and outcomes.
+
+A scheduled job (hourly, first run 5 minutes after start) applies retention on one
+instance at a time. Finished translation records older than 90 days
+(`TRANSLATION_RETENTION`) are deleted in batches after their cost is added to the
+account's archived totals, so `/v1/translation-cost` keeps the full sum. Daily
+counters older than 35 days and ended refresh sessions older than 7 days are
+deleted too. Retention never touches running requests or data needed by active
+daily/minute limits.
+
+## Health checks
+
+Actuator runs on a separate management port (`MANAGEMENT_PORT`, default 8081)
+that should stay internal. `/actuator/health/liveness` reports the process state,
+and `/actuator/health/readiness` also checks the database, so the container turns
+unhealthy while PostgreSQL is unreachable. The public port does
+not expose actuator endpoints.
 
 ## Database migrations
 

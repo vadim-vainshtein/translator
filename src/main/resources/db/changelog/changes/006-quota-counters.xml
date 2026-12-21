@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="006-quota-counters" author="translator">
+        <sql splitStatements="true"><![CDATA[
+-- Daily charged tokens per account and for the whole deployment (scope '*').
+CREATE TABLE quota_usage_day (
+    scope varchar(64) NOT NULL,
+    usage_day date NOT NULL,
+    charged_tokens bigint NOT NULL,
+    PRIMARY KEY (scope, usage_day)
+);
+INSERT INTO quota_usage_day(scope, usage_day, charged_tokens)
+SELECT account_id, (created_at AT TIME ZONE 'UTC')::date, sum(charged_tokens)
+FROM translation_request
+GROUP BY 1, 2;
+INSERT INTO quota_usage_day(scope, usage_day, charged_tokens)
+SELECT '*', (created_at AT TIME ZONE 'UTC')::date, sum(charged_tokens)
+FROM translation_request
+GROUP BY 2;
+-- Costs of request records removed by retention stay in the account total.
+ALTER TABLE quota_account
+    ADD COLUMN archived_cost_usd numeric NOT NULL DEFAULT 0 CHECK (archived_cost_usd >= 0),
+    ADD COLUMN archived_unpriced_requests bigint NOT NULL DEFAULT 0
+        CHECK (archived_unpriced_requests >= 0);
+CREATE INDEX translation_request_completed ON translation_request(completed_at)
+    WHERE status <> 'RUNNING';
+        ]]></sql>
+    </changeSet>
+</databaseChangeLog>

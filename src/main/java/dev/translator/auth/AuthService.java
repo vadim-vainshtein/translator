@@ -12,11 +12,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 @Service
 public class AuthService {
+    private static final int ACCOUNT_LIMIT_FACTOR = 10;
+
     private final AuthRepository repository;
     private final PasswordEncoder passwords;
     private final TokenIssuer tokens;
@@ -42,28 +46,110 @@ public class AuthService {
     }
 
     @Transactional
-    public void register(String username, String password) {
+    public void register(String actor, String username, String password) {
         validatePassword(password);
         String name = canonical(username);
+        UUID user = UUID.randomUUID();
         if (AdminAccount.USERNAME.equals(name)
-                || !repository.createUser(UUID.randomUUID(), name, passwords.encode(password))) {
+                || !repository.createUser(user, name, passwords.encode(password))) {
             throw new ApiException(
                     HttpStatus.CONFLICT, "USERNAME_UNAVAILABLE", "Username is unavailable.");
         }
+        repository.recordAdministrativeAction(actor, "CREATE_USER", user);
+    }
+
+    public List<AuthRepository.AccountSummary> listAccounts() {
+        return repository.listAccounts();
+    }
+
+    @Transactional
+    public void setDisabled(String actor, UUID user, boolean disabled) {
+        lockManagedAccount(user);
+        repository.setDisabled(user, disabled);
+        if (disabled) {
+            repository.revokeUserFamilies(user);
+        }
+        repository.recordAdministrativeAction(actor, disabled ? "DISABLE_USER" : "ENABLE_USER", user);
+    }
+
+    public void resetPassword(String actor, UUID user, String newPassword) {
+        validatePassword(newPassword);
+        String newHash = passwords.encode(newPassword);
+        transactions.executeWithoutResult(
+                status -> {
+                    lockManagedAccount(user);
+                    repository.replacePasswordHash(user, newHash);
+                    repository.revokeUserFamilies(user);
+                    repository.recordAdministrativeAction(actor, "RESET_PASSWORD", user);
+                });
+    }
+
+    @Transactional
+    public void revokeSessions(String actor, UUID user) {
+        lockManagedAccount(user);
+        repository.revokeUserFamilies(user);
+        repository.recordAdministrativeAction(actor, "REVOKE_SESSIONS", user);
+    }
+
+    private void lockManagedAccount(UUID user) {
+        var account = repository.lockAccount(user);
+        if (account == null) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User does not exist.");
+        }
+        if (account.administrator()) {
+            // The administrator manages itself through password change, never through these actions.
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    "ADMINISTRATOR_PROTECTED",
+                    "The administrator account cannot be changed here.");
+        }
+    }
+
+    /** Reports whether a token subject names a disabled local account. */
+    public boolean isDisabled(String subject) {
+        UUID user;
+        try {
+            user = UUID.fromString(subject);
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
+        return repository.isDisabled(user);
     }
 
     public Tokens login(String username, String password, String clientAddress) {
         validatePassword(password);
         var user = repository.findUser(canonical(username));
-        // Unrelated usernames at one proxy/NAT cannot consume an existing identity's limit.
-        // Unknown names share an address bucket rather than creating unbounded buckets.
-        limiter.admit(user == null ? "missing-login:" + clientAddress : "login:" + user.id());
-        String expected = user == null ? dummyPassword : user.passwordHash();
-        boolean matches = passwords.matches(password, expected);
-        if (!matches || user == null) {
+        if (user == null) {
+            // Unknown names share an address bucket rather than creating unbounded buckets.
+            limiter.admit("missing-login:" + clientAddress);
+            passwords.matches(password, dummyPassword);
             throw unauthorized("Invalid username or password.");
         }
+        var failureBuckets = loginFailureBuckets(user.id(), clientAddress);
+        var attemptBucket = new AuthRateLimiter.Bucket(
+                "login-account:" + user.id(), limiter.limit() * ACCOUNT_LIMIT_FACTOR);
+        limiter.reserve(Stream.concat(failureBuckets.stream(), Stream.of(attemptBucket)).toList());
+        if (!passwords.matches(password, user.passwordHash())) {
+            throw unauthorized("Invalid username or password.");
+        }
+        // Successful logins do not count toward the failure buckets; the account-wide
+        // bucket keeps counting every attempt to bound sessions created by a script.
+        limiter.release(failureBuckets);
+        if (user.disabled()) {
+            throw accountDisabled();
+        }
         return transactions.execute(status -> newSessionIfPasswordUnchanged(user));
+    }
+
+    // Failures from one address lock only that address out of an account, and one address
+    // cannot spread failures over many accounts. A much higher account-wide ceiling on all
+    // attempts still bounds distributed guessing without letting one client lock the owner out.
+    private List<AuthRateLimiter.Bucket> loginFailureBuckets(UUID user, String clientAddress) {
+        int limit = limiter.limit();
+        return List.of(
+                new AuthRateLimiter.Bucket("login:" + user + ":" + clientAddress, limit),
+                new AuthRateLimiter.Bucket(
+                        "login-address:" + clientAddress, limit * ACCOUNT_LIMIT_FACTOR));
     }
 
     public void changePassword(String subject, String currentPassword, String newPassword) {
@@ -134,7 +220,7 @@ public class AuthService {
 
     private Tokens newSessionIfPasswordUnchanged(AuthRepository.User user) {
         // The account lock serializes login's session creation with password changes.
-        if (!user.passwordHash().equals(repository.lockPasswordHash(user.id()))) {
+        if (!user.passwordHash().equals(repository.lockActivePasswordHash(user.id()))) {
             throw unauthorized("Invalid username or password.");
         }
         return newSession(user.id());
@@ -177,6 +263,10 @@ public class AuthService {
                     "INVALID_REQUEST",
                     "Password must not exceed 72 UTF-8 bytes.");
         }
+    }
+
+    private static ApiException accountDisabled() {
+        return new ApiException(HttpStatus.FORBIDDEN, "ACCOUNT_DISABLED", "The account is disabled.");
     }
 
     private static ApiException unauthorized(String message) {

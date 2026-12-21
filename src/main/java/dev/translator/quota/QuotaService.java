@@ -12,8 +12,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.UUID;
 
 @Service
@@ -34,7 +34,7 @@ public class QuotaService {
             TranslationCommand command) {
         repository.lockAdmission(account);
         OffsetDateTime now = repository.now();
-        OffsetDateTime day = startOfUtcDay(now);
+        LocalDate day = QuotaRepository.utcDay(now);
         repository.expireLeases(account, now);
         var accountUsage = repository.accountUsage(account, now, day);
         requireAccountCapacity(accountUsage);
@@ -83,13 +83,6 @@ public class QuotaService {
         if (usage.tokens() > limits.globalDailyTokens() - reserved) {
             throw exceeded("GLOBAL_DAILY_QUOTA", "The service translation budget is exhausted.");
         }
-    }
-
-    private OffsetDateTime startOfUtcDay(OffsetDateTime now) {
-        return now.withOffsetSameInstant(ZoneOffset.UTC)
-                .toLocalDate()
-                .atStartOfDay()
-                .atOffset(ZoneOffset.UTC);
     }
 
     private ApiException exceeded(String code, String message) {
