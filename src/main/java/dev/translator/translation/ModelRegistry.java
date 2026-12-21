@@ -75,13 +75,7 @@ public class ModelRegistry {
         return models.entrySet().stream()
                 .filter(entry -> allowed(entry.getValue(), authentication))
                 .sorted(Map.Entry.comparingByKey())
-                .map(
-                        entry ->
-                                new ModelView(
-                                        entry.getKey(),
-                                        entry.getValue().provider(),
-                                        entry.getValue().model(),
-                                        entry.getValue().maxInputBytes()))
+                .map(entry -> ModelView.of(entry.getKey(), entry.getValue()))
                 .toList();
     }
 
@@ -95,5 +89,17 @@ public class ModelRegistry {
                 .anyMatch(authority -> requiredAuthority.equals(authority.getAuthority()));
     }
 
-    public record ModelView(String id, String provider, String name, int maxInputBytes) {}
+    /** Client-facing model description; the exact provider model name stays on the server. */
+    public record ModelView(
+            String id, String provider, String name, String description, int maxInputBytes) {
+        static ModelView of(String alias, TranslatorProperties.Model model) {
+            String name = hasText(model.displayName()) ? model.displayName() : alias;
+            String description = hasText(model.description()) ? model.description() : "";
+            return new ModelView(alias, model.provider(), name, description, model.maxInputBytes());
+        }
+
+        private static boolean hasText(String value) {
+            return value != null && !value.isBlank();
+        }
+    }
 }

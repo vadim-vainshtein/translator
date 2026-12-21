@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -34,15 +35,51 @@ public class AuthRateLimiter {
         increment("session:" + family);
     }
 
+    /** Rejects the attempt when any bucket already holds its limit of failures this minute. */
+    public void requireBelowFailureLimits(List<Bucket> buckets) {
+        for (var bucket : buckets) {
+            if (currentAttempts(bucket.name()) >= bucket.limit()) {
+                throw limited();
+            }
+        }
+    }
+
+    // Separate transaction: the failure must be recorded even though the request returns 401.
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordFailure(List<Bucket> buckets) {
+        removeExpiredBuckets();
+        for (var bucket : buckets) {
+            incrementAttempts(bucket.name(), bucket.limit());
+        }
+    }
+
+    public int limit() {
+        return limit;
+    }
+
     private void increment(String bucket) {
         removeExpiredBuckets();
-        int attempts = incrementAttempts(bucket);
+        int attempts = incrementAttempts(bucket, limit);
         if (attempts > limit) {
-            throw new ApiException(
-                    HttpStatus.TOO_MANY_REQUESTS,
-                    "AUTH_RATE_LIMIT",
-                    "Too many authentication attempts.");
+            throw limited();
         }
+    }
+
+    private ApiException limited() {
+        return new ApiException(
+                HttpStatus.TOO_MANY_REQUESTS, "AUTH_RATE_LIMIT", "Too many authentication attempts.");
+    }
+
+    private int currentAttempts(String bucket) {
+        var attempts = jdbc.queryForList(
+                """
+                SELECT attempts FROM auth_rate_limit
+                WHERE client_hash = ?
+                    AND window_started_at > clock_timestamp() - interval '1 minute'
+                """,
+                Integer.class,
+                TokenHash.sha256(bucket));
+        return attempts.isEmpty() ? 0 : attempts.getFirst();
     }
 
     private void removeExpiredBuckets() {
@@ -53,7 +90,7 @@ public class AuthRateLimiter {
                 """);
     }
 
-    private int incrementAttempts(String bucket) {
+    private int incrementAttempts(String bucket, int bucketLimit) {
         return jdbc.queryForObject(
                 """
                 INSERT INTO auth_rate_limit(client_hash, window_started_at, attempts)
@@ -71,6 +108,8 @@ public class AuthRateLimiter {
                 """,
                 Integer.class,
                 TokenHash.sha256(bucket),
-                limit);
+                bucketLimit);
     }
+
+    public record Bucket(String name, int limit) {}
 }

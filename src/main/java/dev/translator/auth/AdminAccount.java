@@ -30,10 +30,10 @@ class AdminAccount implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments arguments) {
-        String password = configuredPassword();
         var existing = repository.findUser(USERNAME);
         if (existing == null) {
-            if (repository.createUser(ID, USERNAME, passwords.encode(password))) {
+            // The password is needed only to provision the account; later starts ignore it.
+            if (repository.createAdministrator(ID, USERNAME, passwords.encode(configuredPassword()))) {
                 return;
             }
             existing = repository.findUser(USERNAME);
@@ -46,7 +46,9 @@ class AdminAccount implements ApplicationRunner {
     private String configuredPassword() {
         // Read the raw value so placeholder or expression syntax in the password stays literal.
         for (var source : environment.getPropertySources()) {
-            if (source.getProperty("ADMIN_PASSWORD") instanceof String password) {
+            // Values from mounted secret files are CharSequences rather than Strings.
+            if (source.getProperty("ADMIN_PASSWORD") instanceof CharSequence value) {
+                String password = value.toString();
                 if (!password.isBlank()
                         && password.length() >= 12
                         && password.getBytes(StandardCharsets.UTF_8).length <= 72) {
@@ -56,6 +58,7 @@ class AdminAccount implements ApplicationRunner {
             }
         }
         throw new IllegalStateException(
-                "ADMIN_PASSWORD must be nonblank, at least 12 characters and at most 72 UTF-8 bytes.");
+                "ADMIN_PASSWORD must be nonblank, at least 12 characters and at most 72 UTF-8 bytes"
+                        + " to create the admin account.");
     }
 }

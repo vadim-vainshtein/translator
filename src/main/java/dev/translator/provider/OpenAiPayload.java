@@ -1,7 +1,8 @@
 package dev.translator.provider;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import dev.translator.api.ApiException;
 import dev.translator.config.TranslatorProperties;
@@ -10,7 +11,6 @@ import dev.translator.translation.TranslationPrompt;
 import dev.translator.translation.TranslationProvider.ProviderResult;
 import dev.translator.translation.TranslationProvider.ProviderUsage;
 
-import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
@@ -18,7 +18,7 @@ final class OpenAiPayload {
     private final ObjectMapper json = TranslationOutput.strictJson();
     private final TranslationOutput output = new TranslationOutput();
 
-    byte[] encode(TranslationCommand command, TranslatorProperties.Model model) throws IOException {
+    byte[] encode(TranslationCommand command, TranslatorProperties.Model model) {
         var body =
                 Map.ofEntries(
                         Map.entry("model", model.model()),
@@ -30,7 +30,7 @@ final class OpenAiPayload {
         return json.writeValueAsBytes(body);
     }
 
-    private Map<String, String> inputMessage(TranslationCommand command) throws IOException {
+    private Map<String, String> inputMessage(TranslationCommand command) {
         return Map.of("role", "user", "content", output.userContent(command));
     }
 
@@ -42,20 +42,20 @@ final class OpenAiPayload {
                 Map.entry("schema", output.schema(command)));
     }
 
-    ProviderResult parse(byte[] bytes, TranslationCommand command) throws IOException {
+    ProviderResult parse(byte[] bytes, TranslationCommand command) {
         JsonNode root = json.readTree(bytes);
         try {
             requireCompleted(root);
             return output.read(outputText(root), command, readUsage(root));
         } catch (ApiException exception) {
             throw withUsage(exception, root);
-        } catch (IOException exception) {
+        } catch (JacksonException exception) {
             throw withUsage(TranslationOutput.invalid(), root);
         }
     }
 
     private void requireCompleted(JsonNode root) {
-        if (root == null || !"completed".equals(root.path("status").asText())) {
+        if (root == null || !"completed".equals(root.path("status").asString())) {
             throw TranslationOutput.incomplete();
         }
     }
@@ -81,10 +81,10 @@ final class OpenAiPayload {
     private String outputText(JsonNode root) {
         String text = null;
         for (var item : root.path("output")) {
-            if (!"message".equals(item.path("type").asText())) {
+            if (!"message".equals(item.path("type").asString())) {
                 continue;
             }
-            if (!"completed".equals(item.path("status").asText())) {
+            if (!"completed".equals(item.path("status").asString())) {
                 throw TranslationOutput.incomplete();
             }
             text = messageText(item, text);
@@ -97,14 +97,14 @@ final class OpenAiPayload {
 
     private String messageText(JsonNode item, String text) {
         for (var content : item.path("content")) {
-            if ("refusal".equals(content.path("type").asText())) {
+            if ("refusal".equals(content.path("type").asString())) {
                 throw TranslationOutput.refused();
             }
-            if ("output_text".equals(content.path("type").asText())) {
-                if (text != null || !content.path("text").isTextual()) {
+            if ("output_text".equals(content.path("type").asString())) {
+                if (text != null || !content.path("text").isString()) {
                     throw TranslationOutput.invalid();
                 }
-                text = content.path("text").textValue();
+                text = content.path("text").stringValue();
             }
         }
         return text;

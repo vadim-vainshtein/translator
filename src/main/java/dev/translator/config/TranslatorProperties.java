@@ -150,7 +150,8 @@ public record TranslatorProperties(
             @Min(1) int globalConcurrentRequests,
             @Min(1) long globalDailyTokens,
             @NotNull Duration bodyTimeout,
-            @Min(1) @Max(1024) int concurrentBodies) {
+            @Min(1) @Max(1024) int concurrentBodies,
+            @Min(1) @Max(1024) int concurrentAuthBodies) {
         @AssertTrue(message = "body timeout must be between 100 milliseconds and 30 seconds")
         public boolean isValidBodyTimeout() {
             return bodyTimeout != null
@@ -165,5 +166,7 @@ public record TranslatorProperties(
             @Min(1) @Max(100000) int maxInputBytes,
             @Min(1) @Max(32768) int maxOutputTokens,
             @AssertTrue boolean structuredOutput,
-            String requiredScope) {}
+            String requiredScope,
+            @Size(max = 80) String displayName,
+            @Size(max = 200) String description) {}
 }

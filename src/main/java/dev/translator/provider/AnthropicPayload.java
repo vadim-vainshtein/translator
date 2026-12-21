@@ -1,7 +1,8 @@
 package dev.translator.provider;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import dev.translator.api.ApiException;
 import dev.translator.config.TranslatorProperties;
@@ -10,7 +11,6 @@ import dev.translator.translation.TranslationPrompt;
 import dev.translator.translation.TranslationProvider.ProviderResult;
 import dev.translator.translation.TranslationProvider.ProviderUsage;
 
-import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +26,7 @@ final class AnthropicPayload {
         this.effort = effort;
     }
 
-    byte[] encode(TranslationCommand command, TranslatorProperties.Model model) throws IOException {
+    byte[] encode(TranslationCommand command, TranslatorProperties.Model model) {
         var body =
                 Map.ofEntries(
                         Map.entry("model", model.model()),
@@ -47,7 +47,7 @@ final class AnthropicPayload {
         return config;
     }
 
-    private Map<String, String> userMessage(TranslationCommand command) throws IOException {
+    private Map<String, String> userMessage(TranslationCommand command) {
         return Map.of("role", "user", "content", output.userContent(command));
     }
 
@@ -57,14 +57,14 @@ final class AnthropicPayload {
                 "schema", output.schema(command));
     }
 
-    ProviderResult parse(byte[] bytes, TranslationCommand command) throws IOException {
+    ProviderResult parse(byte[] bytes, TranslationCommand command) {
         JsonNode root = json.readTree(bytes);
         try {
             requireFinished(root);
             return output.read(responseText(root), command, readUsage(root));
         } catch (ApiException exception) {
             throw withUsage(exception, root);
-        } catch (IOException exception) {
+        } catch (JacksonException exception) {
             throw withUsage(TranslationOutput.invalid(), root);
         }
     }
@@ -73,7 +73,7 @@ final class AnthropicPayload {
         if (root == null || !root.isObject()) {
             throw TranslationOutput.invalid();
         }
-        String stopReason = root.path("stop_reason").asText();
+        String stopReason = root.path("stop_reason").asString();
         if ("refusal".equals(stopReason)) {
             throw TranslationOutput.refused();
         }
@@ -110,13 +110,13 @@ final class AnthropicPayload {
     private String responseText(JsonNode root) {
         String text = null;
         for (var block : root.path("content")) {
-            if (!"text".equals(block.path("type").asText())) {
+            if (!"text".equals(block.path("type").asString())) {
                 continue;
             }
-            if (text != null || !block.path("text").isTextual()) {
+            if (text != null || !block.path("text").isString()) {
                 throw TranslationOutput.invalid();
             }
-            text = block.path("text").textValue();
+            text = block.path("text").stringValue();
         }
         if (text == null) {
             throw TranslationOutput.invalid();

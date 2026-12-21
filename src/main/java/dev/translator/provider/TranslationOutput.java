@@ -1,9 +1,11 @@
 package dev.translator.provider;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 import dev.translator.api.ApiException;
 import dev.translator.translation.TranslationCommand;
@@ -15,7 +17,6 @@ import dev.translator.translation.TranslationProvider.UsageExample;
 
 import org.springframework.http.HttpStatus;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -33,12 +34,13 @@ final class TranslationOutput {
     private final ObjectMapper json = strictJson();
 
     static ObjectMapper strictJson() {
-        return new ObjectMapper()
+        return JsonMapper.builder()
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+                .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .build();
     }
 
-    String userContent(TranslationCommand command) throws IOException {
+    String userContent(TranslationCommand command) {
         var fields = command.detectSourceLanguage()
                 ? Map.of("text", command.text(), "targetLanguage", command.targetLanguage())
                 : Map.of(
@@ -71,7 +73,7 @@ final class TranslationOutput {
                 Map.entry("additionalProperties", false));
     }
 
-    ProviderResult read(String text, TranslationCommand command, ProviderUsage usage) throws IOException {
+    ProviderResult read(String text, TranslationCommand command, ProviderUsage usage) {
         JsonNode result = json.readTree(text);
         int fieldCount = 1 + (command.detectSourceLanguage() ? 1 : 0) + (command.includeUsage() ? 2 : 0);
         if (result == null || !result.isObject() || result.size() != fieldCount) {
@@ -119,17 +121,17 @@ final class TranslationOutput {
     }
 
     private String requiredText(JsonNode node) {
-        if (!node.isTextual() || node.textValue().isBlank()) {
+        if (!node.isString() || node.stringValue().isBlank()) {
             throw invalid();
         }
-        return node.textValue();
+        return node.stringValue();
     }
 
     private String detectedSourceLanguage(JsonNode node) {
-        if (!node.isTextual()) {
+        if (!node.isString()) {
             throw invalid();
         }
-        String language = node.textValue().strip();
+        String language = node.stringValue().strip();
         if (!TranslationLanguage.isValid(language)) {
             throw invalid();
         }

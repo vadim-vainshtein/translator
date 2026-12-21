@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.converter.RsaKeyConverters;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -26,6 +27,7 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 
 import java.security.KeyFactory;
 import java.security.interfaces.RSAPrivateCrtKey;
@@ -110,6 +112,7 @@ public class SecurityConfig {
         return http.csrf(csrf -> csrf.disable())
                 .sessionManagement(
                         session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .headers(SecurityConfig::browserHeaders)
                 .authorizeHttpRequests(
                         auth ->
                                 auth.requestMatchers(
@@ -118,10 +121,15 @@ public class SecurityConfig {
                                                 "/index.html",
                                                 "/app.css",
                                                 "/app.js",
-                                                "/session-store.js")
+                                                "/session-store.js",
+                                                "/history-store.js",
+                                                "/actuator/health",
+                                                "/actuator/health/**")
                                         .permitAll()
                                         .requestMatchers(HttpMethod.POST, "/v1/auth/register")
                                         .hasAuthority("SCOPE_users:create")
+                                        .requestMatchers("/v1/admin/**")
+                                        .hasAuthority("SCOPE_users:manage")
                                         .requestMatchers(HttpMethod.POST, "/v1/auth/change-password")
                                         .authenticated()
                                         .requestMatchers(
@@ -132,11 +140,33 @@ public class SecurityConfig {
                                         .permitAll()
                                         .requestMatchers(HttpMethod.POST, "/v1/translations")
                                         .hasAuthority("SCOPE_translate:write")
-                                        .requestMatchers(HttpMethod.GET, "/v1/models", "/v1/translation-cost")
+                                        .requestMatchers(
+                                                HttpMethod.GET,
+                                                "/v1/models",
+                                                "/v1/languages",
+                                                "/v1/translation-cost")
                                         .hasAuthority("SCOPE_translate:write")
                                         .anyRequest()
                                         .denyAll())
                 .oauth2ResourceServer(resource -> resource.jwt(jwt -> {}))
                 .build();
+    }
+
+    // The browser client uses only same-origin scripts, styles, and API calls.
+    private static void browserHeaders(HeadersConfigurer<HttpSecurity> headers) {
+        headers.contentSecurityPolicy(
+                        csp ->
+                                csp.policyDirectives(
+                                        "default-src 'none'; script-src 'self'; style-src 'self'; "
+                                                + "img-src 'self' data:; connect-src 'self'; "
+                                                + "base-uri 'none'; form-action 'self'; "
+                                                + "frame-ancestors 'none'"))
+                .referrerPolicy(
+                        referrer -> referrer.policy(ReferrerPolicy.NO_REFERRER))
+                .permissionsPolicyHeader(
+                        permissions ->
+                                permissions.policy(
+                                        "camera=(), microphone=(), geolocation=(), payment=(), "
+                                                + "usb=(), clipboard-write=(self)"));
     }
 }

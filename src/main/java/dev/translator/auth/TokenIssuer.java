@@ -54,7 +54,10 @@ public class TokenIssuer {
     }
 
     private String accessToken(UUID user, Instant issued, Instant expires) {
-        String scope = AdminAccount.ID.equals(user) ? "translate:write users:create" : "translate:write";
+        // Privileges come from the stored administrator flag, never from the username.
+        String scope = repository.isAdministrator(user)
+                ? "translate:write users:create users:manage"
+                : "translate:write";
         var claims =
                 JwtClaimsSet.builder()
                         .issuer(security.issuer())

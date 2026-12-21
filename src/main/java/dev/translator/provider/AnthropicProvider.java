@@ -1,12 +1,13 @@
 package dev.translator.provider;
 
+import tools.jackson.core.JacksonException;
+
 import dev.translator.config.TranslatorProperties;
 import dev.translator.translation.TranslationCommand;
 import dev.translator.translation.TranslationProvider;
 
 import org.springframework.stereotype.Component;
 
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.util.Set;
@@ -45,13 +46,13 @@ public class AnthropicProvider implements TranslationProvider {
         try {
             byte[] body = transport.exchange(request(command, model));
             return payload.parse(body, command);
-        } catch (IOException exception) {
+        } catch (JacksonException exception) {
             throw TranslationOutput.invalid();
         }
     }
 
     private HttpRequest request(TranslationCommand command, TranslatorProperties.Model model)
-            throws IOException {
+            {
         return transport.request(endpoint)
                 .header("x-api-key", config.apiKey())
                 .header("anthropic-version", API_VERSION)

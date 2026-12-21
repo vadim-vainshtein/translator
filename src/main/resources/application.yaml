@@ -1,6 +1,13 @@
 spring:
   application:
     name: translator
+  config:
+    # Secrets mounted as files (Docker/Compose secrets) are read by file name, e.g.
+    # /run/secrets/OPENAI_API_KEY. Environment variables still take precedence.
+    import: optional:configtree:${SECRETS_DIRECTORY:/run/secrets/}
+  threads:
+    virtual:
+      enabled: true
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/translator}
     username: ${DB_USER:translator}
@@ -12,17 +19,47 @@ spring:
       fail-on-unknown-properties: true
 server:
   port: ${PORT:8080}
+  # Enable only behind a trusted reverse proxy; otherwise clients could spoof their address.
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
   tomcat:
     max-swallow-size: 0
+    remoteip:
+      internal-proxies: '${TRUSTED_PROXIES:127\.0\.0\.1|0:0:0:0:0:0:0:1}'
   error:
     include-message: never
     include-stacktrace: never
+management:
+  server:
+    # Health probes listen on a separate port that Compose does not publish.
+    port: ${MANAGEMENT_PORT:8081}
+    address: ${MANAGEMENT_ADDRESS:0.0.0.0}
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  health:
+    defaults:
+      enabled: false
+    db:
+      enabled: true
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+logging:
+  pattern:
+    correlation: "[${spring.application.name:},%X{requestId:-}] "
 translator:
   security:
     issuer: ${JWT_ISSUER:translator}
     audience: ${JWT_AUDIENCE:translator-api}
     private-key-location: ${JWT_PRIVATE_KEY_LOCATION}
-    access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:15m}
+    access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:5m}
     refresh-token-ttl: ${JWT_REFRESH_TOKEN_TTL:30d}
     auth-requests-per-minute: ${AUTH_REQUESTS_PER_MINUTE:30}
   openai:
@@ -46,6 +83,13 @@ translator:
     global-daily-tokens: ${GLOBAL_DAILY_TOKENS:2000000}
     body-timeout: ${REQUEST_BODY_TIMEOUT:5s}
     concurrent-bodies: ${CONCURRENT_REQUEST_BODIES:16}
+    concurrent-auth-bodies: ${CONCURRENT_AUTH_BODIES:16}
+  retention:
+    translation-requests: ${TRANSLATION_RETENTION:90d}
+    ended-sessions: ${ENDED_SESSION_RETENTION:7d}
+    usage-days: 35d
+    interval: 1h
+    initial-delay: 5m
   pricing:
     models:
       "[gpt-4.1-mini]":
@@ -71,21 +115,29 @@ translator:
       max-input-bytes: 20000
       max-output-tokens: 4096
       structured-output: true
+      display-name: "GPT — быстрая"
+      description: "Быстрый и недорогой перевод"
     translation-quality:
       provider: openai
       model: ${OPENAI_QUALITY_MODEL:gpt-4.1}
       max-input-bytes: 20000
       max-output-tokens: 4096
       structured-output: true
+      display-name: "GPT — точная"
+      description: "Более точный перевод сложных текстов"
     claude-fast:
       provider: anthropic
       model: ${ANTHROPIC_FAST_MODEL:claude-haiku-5-5}
       max-input-bytes: 20000
       max-output-tokens: 16000
       structured-output: true
+      display-name: "Claude — быстрая"
+      description: "Быстрый и недорогой перевод"
     claude-quality:
       provider: anthropic
       model: ${ANTHROPIC_QUALITY_MODEL:claude-opus-5-5}
       max-input-bytes: 20000
       max-output-tokens: 16000
       structured-output: true
+      display-name: "Claude — точная"
+      description: "Самый точный перевод, выше стоимость"

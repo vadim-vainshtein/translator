@@ -16,12 +16,15 @@ public class RequestSizeFilter extends OncePerRequestFilter {
     static final String BODY = RequestSizeFilter.class.getName() + ".body";
     private final int limit;
     private final long timeoutMillis;
-    private final Semaphore uploads;
+    // Separate pools: long translations must not starve sign-in and account requests.
+    private final Semaphore translationUploads;
+    private final Semaphore accountUploads;
 
     public RequestSizeFilter(TranslatorProperties properties) {
         limit = properties.limits().maxRequestBytes();
         timeoutMillis = properties.limits().bodyTimeout().toMillis();
-        uploads = new Semaphore(properties.limits().concurrentBodies());
+        translationUploads = new Semaphore(properties.limits().concurrentBodies());
+        accountUploads = new Semaphore(properties.limits().concurrentAuthBodies());
     }
 
     @Override
@@ -41,10 +44,11 @@ public class RequestSizeFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        if (!admit(request, response)) {
+        Semaphore uploads = uploadsFor(request);
+        if (!admit(request, response, uploads)) {
             return;
         }
-        AsyncContext async = startAsync(request, response);
+        AsyncContext async = startAsync(request, response, uploads);
         async.setTimeout(timeoutMillis);
         new RequestBodyUpload(request, response, async, limit, uploads).start();
     }
@@ -52,13 +56,21 @@ public class RequestSizeFilter extends OncePerRequestFilter {
     private boolean requiresBodyLimit(HttpServletRequest request) {
         String path = request.getServletPath();
         return "POST".equals(request.getMethod())
-                && ("/v1/translations".equals(path) || path.startsWith("/v1/auth/"));
+                && ("/v1/translations".equals(path)
+                        || path.startsWith("/v1/auth/")
+                        || path.startsWith("/v1/admin/"));
     }
 
-    private boolean admit(HttpServletRequest request, HttpServletResponse response)
+    private Semaphore uploadsFor(HttpServletRequest request) {
+        return "/v1/translations".equals(request.getServletPath()) ? translationUploads : accountUploads;
+    }
+
+    private boolean admit(
+            HttpServletRequest request, HttpServletResponse response, Semaphore uploads)
             throws IOException {
         if (request.getContentLengthLong() > limit) {
             reject(
+                    request,
                     response,
                     413,
                     "REQUEST_TOO_LARGE",
@@ -66,13 +78,19 @@ public class RequestSizeFilter extends OncePerRequestFilter {
             return false;
         }
         if (!uploads.tryAcquire()) {
-            reject(response, 503, "UPLOAD_CAPACITY", "Too many request bodies are being received.");
+            reject(
+                    request,
+                    response,
+                    503,
+                    "UPLOAD_CAPACITY",
+                    "Too many request bodies are being received.");
             return false;
         }
         return true;
     }
 
-    private AsyncContext startAsync(HttpServletRequest request, HttpServletResponse response) {
+    private AsyncContext startAsync(
+            HttpServletRequest request, HttpServletResponse response, Semaphore uploads) {
         try {
             return request.startAsync(request, response);
         } catch (RuntimeException exception) {
@@ -81,11 +99,20 @@ public class RequestSizeFilter extends OncePerRequestFilter {
         }
     }
 
-    static void reject(HttpServletResponse response, int status, String code, String message)
+    static void reject(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            int status,
+            String code,
+            String message)
             throws IOException {
         response.setStatus(status);
         response.setContentType("application/json");
         response.setHeader("Connection", "close");
-        response.getWriter().write("{\"code\":\"" + code + "\",\"message\":\"" + message + "\"}");
+        // Codes, messages, and generated request IDs contain no characters needing escapes.
+        String requestId = RequestIdFilter.current(request);
+        String id = requestId == null ? "" : ",\"requestId\":\"" + requestId + "\"";
+        response.getWriter()
+                .write("{\"code\":\"" + code + "\",\"message\":\"" + message + "\"" + id + "}");
     }
 }

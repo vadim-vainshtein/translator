@@ -32,8 +32,9 @@ public class AuthController {
     }
 
     @PostMapping(value = "/register", consumes = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<Void> register(@Valid @RequestBody Credentials body) {
-        auth.register(body.username(), body.password());
+    ResponseEntity<Void> register(
+            @Valid @RequestBody Credentials body, JwtAuthenticationToken authentication) {
+        auth.register(authentication.getToken().getSubject(), body.username(), body.password());
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).build();
     }
 

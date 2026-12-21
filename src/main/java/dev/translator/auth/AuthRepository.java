@@ -4,6 +4,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 @Repository
@@ -15,14 +16,25 @@ public class AuthRepository {
     }
 
     public boolean createUser(UUID user, String username, String passwordHash) {
+        return insertUser(user, username, passwordHash, false);
+    }
+
+    public boolean createAdministrator(UUID user, String username, String passwordHash) {
+        return insertUser(user, username, passwordHash, true);
+    }
+
+    private boolean insertUser(
+            UUID user, String username, String passwordHash, boolean administrator) {
         return jdbc.update(
                         """
-                        INSERT INTO auth_user(user_id, username, password_hash) VALUES (?, ?, ?)
+                        INSERT INTO auth_user(user_id, username, password_hash, administrator)
+                        VALUES (?, ?, ?, ?)
                         ON CONFLICT DO NOTHING
                         """,
                         user,
                         username,
-                        passwordHash)
+                        passwordHash,
+                        administrator)
                 != 0;
     }
 
@@ -30,12 +42,15 @@ public class AuthRepository {
         var users =
                 jdbc.query(
                         """
-                        SELECT user_id, password_hash FROM auth_user WHERE username = ?
+                        SELECT user_id, password_hash, disabled_at IS NOT NULL AS disabled
+                        FROM auth_user
+                        WHERE username = ?
                         """,
                         (row, number) ->
                                 new User(
                                         row.getObject("user_id", UUID.class),
-                                        row.getString("password_hash")),
+                                        row.getString("password_hash"),
+                                        row.getBoolean("disabled")),
                         username);
         return users.isEmpty() ? null : users.getFirst();
     }
@@ -50,14 +65,92 @@ public class AuthRepository {
         return hashes.isEmpty() ? null : hashes.getFirst();
     }
 
-    public String lockPasswordHash(UUID user) {
+    /** Locks the account row; returns null for a missing or disabled account. */
+    public String lockActivePasswordHash(UUID user) {
         var hashes = jdbc.queryForList(
                 """
-                SELECT password_hash FROM auth_user WHERE user_id = ? FOR NO KEY UPDATE
+                SELECT password_hash FROM auth_user
+                WHERE user_id = ? AND disabled_at IS NULL
+                FOR NO KEY UPDATE
                 """,
                 String.class,
                 user);
         return hashes.isEmpty() ? null : hashes.getFirst();
+    }
+
+    public boolean isAdministrator(UUID user) {
+        return Boolean.TRUE.equals(
+                jdbc.query(
+                        """
+                        SELECT administrator FROM auth_user WHERE user_id = ?
+                        """,
+                        resultSet -> resultSet.next() && resultSet.getBoolean("administrator"),
+                        user));
+    }
+
+    public List<AccountSummary> listAccounts() {
+        return jdbc.query(
+                """
+                SELECT u.user_id, u.username, u.created_at, u.disabled_at, u.administrator,
+                       count(f.family_id) FILTER (
+                           WHERE f.revoked_at IS NULL AND f.expires_at > clock_timestamp()
+                       ) AS active_sessions
+                FROM auth_user u
+                LEFT JOIN auth_refresh_family f ON f.user_id = u.user_id
+                GROUP BY u.user_id
+                ORDER BY u.username
+                """,
+                (row, number) ->
+                        new AccountSummary(
+                                row.getObject("user_id", UUID.class),
+                                row.getString("username"),
+                                row.getObject("created_at", OffsetDateTime.class),
+                                row.getObject("disabled_at", OffsetDateTime.class) != null,
+                                row.getBoolean("administrator"),
+                                row.getLong("active_sessions")));
+    }
+
+    /** Locks the account row for an administrative change; returns null when it is missing. */
+    public ManagedAccount lockAccount(UUID user) {
+        var accounts = jdbc.query(
+                """
+                SELECT user_id, administrator FROM auth_user WHERE user_id = ? FOR NO KEY UPDATE
+                """,
+                (row, number) ->
+                        new ManagedAccount(
+                                row.getObject("user_id", UUID.class), row.getBoolean("administrator")),
+                user);
+        return accounts.isEmpty() ? null : accounts.getFirst();
+    }
+
+    public void setDisabled(UUID user, boolean disabled) {
+        jdbc.update(
+                """
+                UPDATE auth_user
+                SET disabled_at = CASE WHEN ? THEN coalesce(disabled_at, clock_timestamp()) END
+                WHERE user_id = ?
+                """,
+                disabled,
+                user);
+    }
+
+    public void replacePasswordHash(UUID user, String newHash) {
+        jdbc.update(
+                """
+                UPDATE auth_user SET password_hash = ? WHERE user_id = ?
+                """,
+                newHash,
+                user);
+    }
+
+    public void recordAdministrativeAction(String actor, String action, UUID target) {
+        jdbc.update(
+                """
+                INSERT INTO admin_audit(actor, action, target_user_id) VALUES (?, ?, ?)
+                """,
+                actor,
+                action,
+                target);
     }
 
     public boolean updatePasswordHash(UUID user, String currentHash, String newHash) {
@@ -158,7 +251,17 @@ public class AuthRepository {
         return jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
     }
 
-    public record User(UUID id, String passwordHash) {}
+    public record User(UUID id, String passwordHash, boolean disabled) {}
+
+    public record AccountSummary(
+            UUID id,
+            String username,
+            OffsetDateTime createdAt,
+            boolean disabled,
+            boolean administrator,
+            long activeSessions) {}
+
+    public record ManagedAccount(UUID id, boolean administrator) {}
 
     public record Family(UUID id, UUID user, OffsetDateTime expires, boolean revoked) {}
 }

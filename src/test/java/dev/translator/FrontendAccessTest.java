@@ -1,6 +1,8 @@
 package dev.translator;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -108,7 +110,7 @@ class FrontendAccessTest {
         var created = post(path, tokenWithScope("translate:write users:create"), credentials);
         assertThat(created.statusCode()).isEqualTo(201);
         assertThat(created.body()).isEmpty();
-        verify(auth).register("alice", "correct horse battery");
+        verify(auth).register(anyString(), eq("alice"), eq("correct horse battery"));
         verifyNoInteractions(limiter);
     }
 
@@ -209,9 +211,9 @@ class FrontendAccessTest {
             var limits =
                     new TranslatorProperties.Limits(
                             20, 2, 200000, Duration.ofSeconds(60), 65536,
-                            8, 2000000, Duration.ofSeconds(5), 16);
+                            8, 2000000, Duration.ofSeconds(5), 16, 16);
             var model =
-                    new TranslatorProperties.Model("openai", "unused", 20000, 4096, true, null);
+                    new TranslatorProperties.Model("openai", "unused", 20000, 4096, true, null, null, null);
             return new TranslatorProperties(
                     security, openai, anthropic, limits, Map.of("translation-fast", model));
         }
