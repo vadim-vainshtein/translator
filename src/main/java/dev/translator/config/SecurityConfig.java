@@ -122,7 +122,6 @@ public class SecurityConfig {
                                                 "/app.css",
                                                 "/app.js",
                                                 "/session-store.js",
-                                                "/history-store.js",
                                                 "/actuator/health",
                                                 "/actuator/health/**")
                                         .permitAll()

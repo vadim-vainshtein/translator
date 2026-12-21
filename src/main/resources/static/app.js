@@ -6,19 +6,23 @@
         authPanel: element("auth-panel"), authForm: element("auth-form"),
         authSubmit: element("auth-submit"),
         authMessage: element("auth-message"), username: element("username"),
-        password: element("password"), logout: element("logout"),
-        createUserPanel: element("create-user-panel"), createUserForm: element("create-user-form"),
+        password: element("password"), workspace: element("workspace"),
+        accountMenu: element("account-menu"), accountSummary: element("account-summary"),
+        logout: element("logout"), manageUsers: element("manage-users"),
+        usersDialog: element("users-dialog"), usersClose: element("users-close"), userList: element("user-list"),
+        createUserForm: element("create-user-form"),
         createUserSubmit: element("create-user-submit"), createUserMessage: element("create-user-message"),
         newUsername: element("new-username"), newPassword: element("new-password"),
-        changePassword: element("change-password"), changePasswordPanel: element("change-password-panel"),
+        changePassword: element("change-password"), changePasswordDialog: element("change-password-dialog"),
         changePasswordForm: element("change-password-form"), changePasswordSubmit: element("change-password-submit"),
+        changePasswordCancel: element("change-password-cancel"),
         changePasswordMessage: element("change-password-message"), currentPassword: element("current-password"),
         replacementPassword: element("replacement-password"), confirmPassword: element("confirm-password"),
-        model: element("model"), reloadModels: element("reload-models"),
+        model: element("model"), modelDescription: element("model-description"), reloadModels: element("reload-models"),
         totalCost: element("total-cost"), requestCost: element("request-cost"),
         sourceLanguage: element("source-language"), targetLanguage: element("target-language"),
+        languageOptions: element("language-options"),
         manualSource: element("manual-source"), detectSource: element("detect-source-language"),
-        customSource: element("custom-source-language"), customTarget: element("custom-target-language"),
         detectedLanguage: element("detected-language"),
         source: element("source-text"), result: element("result-text"),
         includeUsage: element("include-usage"), details: element("translation-details"),
@@ -26,9 +30,12 @@
         sourceCount: element("source-count"), inputLimit: element("input-limit"),
         resultStatus: element("result-status"), translate: element("translate"),
         swap: element("swap"), clear: element("clear"), copy: element("copy"),
-        message: element("translation-message")
+        message: element("translation-message"),
+        historyPanel: element("history-panel"), historyList: element("history-list"),
+        clearHistory: element("clear-history")
     };
-    const languages = [
+    // Used until the server list arrives, and if it cannot be loaded.
+    const defaultLanguages = [
         ["en", "Английский"], ["ru", "Русский"], ["kk", "Казахский"], ["de", "Немецкий"],
         ["fr", "Французский"], ["es", "Испанский"], ["it", "Итальянский"], ["pt", "Португальский"],
         ["zh", "Китайский"], ["ja", "Японский"], ["ko", "Корейский"], ["ar", "Арабский"],
@@ -37,6 +44,7 @@
     const messages = {
         USERNAME_UNAVAILABLE: "Это имя пользователя уже занято. Выберите другое.",
         INVALID_CREDENTIALS: "Неверное имя пользователя или пароль.",
+        ACCOUNT_DISABLED: "Аккаунт отключён. Обратитесь к администратору.",
         INVALID_CURRENT_PASSWORD: "Текущий пароль неверен.",
         PASSWORD_UNCHANGED: "Новый пароль должен отличаться от текущего.",
         INVALID_REQUEST: "Проверьте введённые данные и ограничения полей.",
@@ -55,25 +63,28 @@
         PROVIDER_BUSY: "Сервис перевода временно занят. Попробуйте позже.",
         PROVIDER_TIMEOUT: "Сервис перевода не успел ответить. Повторите запрос вручную, когда будете готовы.",
         PROVIDER_ERROR: "Сервис перевода временно недоступен. Попробуйте позже.",
-        INVALID_PROVIDER_RESPONSE: "Не удалось получить корректный перевод. Попробуйте позже."
+        INVALID_PROVIDER_RESPONSE: "Не удалось получить корректный перевод. Попробуйте позже.",
+        USER_NOT_FOUND: "Пользователь не найден. Обновите список.",
+        ADMINISTRATOR_PROTECTED: "Учётную запись администратора здесь изменить нельзя."
     };
     const state = {
         session: null, models: [], authBusy: false, creatingUser: false,
         translating: false, loadingWorkspace: false, refresh: null, detectedSource: null, costRevision: 0
     };
     const sessionStore = new BrowserSessionStore();
-    const customLanguage = "__custom__";
     const includeUsagePreferenceKey = "translator.includeUsage";
-    const languageNames = new Map(languages);
+    const historyPrefix = "translator.history.";
+    const historyLimit = 20;
+    const languageNames = new Map(defaultLanguages);
     const localizedLanguages = new Intl.DisplayNames(["ru"], { type: "language" });
-    const usd = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 12 });
+    const usd = new Intl.NumberFormat("ru-RU", { maximumSignificantDigits: 4 });
     const passwordFields = [ui.currentPassword, ui.replacementPassword, ui.confirmPassword];
     const bytes = (value) => new TextEncoder().encode(value).length;
     const number = (value) => value.toLocaleString("ru-RU");
 
     class RequestError extends Error {
-        constructor(message, status = 0) {
-            super(message);
+        constructor(message, status = 0, requestId = "") {
+            super(requestId ? `${message} Код запроса: ${requestId}.` : message);
             this.status = status;
         }
     }
@@ -88,13 +99,27 @@
         return state.models.find((model) => model.id === ui.model.value);
     }
 
-    function languageValue(select, input) {
-        return select.value === customLanguage ? input.value.trim() : select.value;
+    // Accepts a code, a suggested name, or any other language name the server validates.
+    function languageValue(input) {
+        const typed = input.value.trim();
+        for (const [code, name] of languageNames) {
+            if (name.toLocaleLowerCase("ru") === typed.toLocaleLowerCase("ru")) {
+                return code;
+            }
+        }
+        return typed;
     }
 
-    function setLanguage(select, input, value) {
-        select.value = languageNames.has(value) ? value : customLanguage;
-        input.value = select.value === customLanguage ? value : "";
+    function setLanguage(input, value) {
+        input.value = languageNames.get(value) ?? value;
+    }
+
+    function setLanguageOptions(languages) {
+        languageNames.clear();
+        for (const [code, name] of languages) {
+            languageNames.set(code, name);
+        }
+        ui.languageOptions.replaceChildren(...languages.map(([, name]) => new Option(name, name)));
     }
 
     function detectedLanguageLabel(code) {
@@ -110,12 +135,16 @@
         return Number.isFinite(value) && value >= 0;
     }
 
+    function formatUsd(value) {
+        return value === 0 ? "0 USD" : `${usd.format(value)} USD`;
+    }
+
     function inputAllowed() {
         const model = selectedModel();
         return Boolean(ui.source.value.trim()) && ui.source.value.length <= 10000
             && Boolean(model) && bytes(ui.source.value) <= model.maxInputBytes
-            && (ui.detectSource.checked || Boolean(languageValue(ui.sourceLanguage, ui.customSource)))
-            && Boolean(languageValue(ui.targetLanguage, ui.customTarget));
+            && (ui.detectSource.checked || Boolean(languageValue(ui.sourceLanguage)))
+            && Boolean(languageValue(ui.targetLanguage));
     }
 
     function updateLanguageControls() {
@@ -130,22 +159,22 @@
         ui.detectSource.disabled = state.translating;
         ui.sourceLanguage.disabled = state.translating || auto;
         ui.targetLanguage.disabled = state.translating;
-        ui.customSource.hidden = ui.sourceLanguage.value !== customLanguage;
-        ui.customTarget.hidden = ui.targetLanguage.value !== customLanguage;
-        ui.customSource.disabled = ui.sourceLanguage.disabled || ui.customSource.hidden;
-        ui.customTarget.disabled = ui.targetLanguage.disabled || ui.customTarget.hidden;
-        const source = auto ? state.detectedSource : languageValue(ui.sourceLanguage, ui.customSource);
-        const target = languageValue(ui.targetLanguage, ui.customTarget);
+        const source = auto ? state.detectedSource : languageValue(ui.sourceLanguage);
+        const target = languageValue(ui.targetLanguage);
         ui.swap.disabled = state.translating || !source || (auto && source === "und") || !target;
+    }
+
+    function updateModelDescription() {
+        const model = selectedModel();
+        ui.modelDescription.textContent = model?.description ?? "";
     }
 
     function updateControls() {
         const busy = state.authBusy || state.creatingUser || state.loadingWorkspace || state.translating;
         const signedIn = Boolean(state.session);
         ui.authPanel.hidden = signedIn;
-        ui.logout.hidden = !signedIn;
-        ui.changePassword.hidden = !signedIn;
-        ui.totalCost.hidden = !signedIn;
+        ui.workspace.hidden = !signedIn;
+        ui.accountSummary.textContent = state.session?.username || "Аккаунт";
         ui.logout.disabled = busy;
         ui.changePassword.disabled = busy;
         ui.changePasswordSubmit.disabled = busy;
@@ -155,12 +184,11 @@
         ui.authSubmit.disabled = busy;
         ui.username.disabled = busy;
         ui.password.disabled = busy;
-        ui.createUserPanel.hidden = !state.session?.canCreateUsers;
+        ui.manageUsers.hidden = !state.session?.canManageUsers;
         ui.createUserSubmit.disabled = busy;
         ui.newUsername.disabled = busy;
         ui.newPassword.disabled = busy;
         ui.model.disabled = busy || !signedIn || state.models.length === 0;
-        ui.reloadModels.hidden = !signedIn;
         ui.reloadModels.disabled = busy;
         ui.source.disabled = state.translating;
         ui.includeUsage.disabled = state.translating;
@@ -168,7 +196,7 @@
         ui.clear.disabled = state.translating || !ui.source.value;
         ui.copy.disabled = state.translating || !ui.result.value;
         ui.translate.disabled = busy || !signedIn || !inputAllowed();
-        ui.translate.textContent = state.translating ? "Переводим…" : "Перевести →";
+        ui.translate.textContent = state.translating ? "Переводим…" : "Перевести";
         ui.sourceCount.textContent = `${number(ui.source.value.length)} / 10 000 символов`;
         const model = selectedModel();
         ui.inputLimit.textContent = model
@@ -179,7 +207,7 @@
         ui.result.setAttribute("aria-busy", String(state.translating));
     }
 
-    async function request(path, { body, token } = {}) {
+    async function request(path, { body, token, method } = {}) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 45000);
         const headers = { Accept: "application/json" };
@@ -191,7 +219,7 @@
         }
         try {
             const response = await fetch(path, {
-                method: body === undefined ? "GET" : "POST", headers,
+                method: method ?? (body === undefined ? "GET" : "POST"), headers,
                 body: body === undefined ? undefined : JSON.stringify(body),
                 cache: "no-store", credentials: "omit", signal: controller.signal
             });
@@ -202,7 +230,10 @@
                     : response.status === 401 ? "Войдите в аккаунт снова."
                     : response.status === 403 ? "Доступ запрещён. Проверьте права аккаунта."
                     : `Запрос не выполнен (HTTP ${response.status}). Попробуйте позже.`;
-                throw new RequestError(messages[payload?.code] || fallback, response.status);
+                const known = messages[payload?.code];
+                // Support codes help find unexpected failures in server logs.
+                const requestId = !known && typeof payload?.requestId === "string" ? payload.requestId : "";
+                throw new RequestError(known || fallback, response.status, requestId);
             }
             return payload;
         } catch (error) {
@@ -217,25 +248,27 @@
         }
     }
 
-    function canCreateUsers(accessToken) {
+    function scopes(accessToken) {
         try {
             const payload = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
             const { scope } = JSON.parse(atob(payload));
-            return typeof scope === "string" && scope.split(" ").includes("users:create");
+            return typeof scope === "string" ? scope.split(" ") : [];
         } catch {
-            return false;
+            return [];
         }
     }
 
-    function saveSession(tokens) {
+    function saveSession(tokens, username = ui.username.value) {
         if (!tokens?.accessToken || !tokens?.refreshToken || !Number.isFinite(tokens.expiresIn)) {
             throw new RequestError("Сервер вернул некорректную сессию. Войдите снова.");
         }
-        sessionStore.save(tokens.refreshToken, ui.username.value);
+        sessionStore.save(tokens.refreshToken, username);
+        const granted = scopes(tokens.accessToken);
         state.session = {
             ...tokens,
+            username,
             expiresAt: Date.now() + tokens.expiresIn * 1000,
-            canCreateUsers: canCreateUsers(tokens.accessToken)
+            canManageUsers: granted.includes("users:manage")
         };
     }
 
@@ -246,16 +279,24 @@
         } catch {
             cleanupWarning = "Не удалось удалить сохранённый вход из хранилища браузера.";
         }
+        const username = state.session?.username;
+        if (username) {
+            clearHistory(username);
+        }
         state.session = null;
         state.costRevision++;
         state.models = [];
         ui.createUserForm.reset();
         ui.newPassword.setCustomValidity("");
         showMessage(ui.createUserMessage);
+        ui.userList.replaceChildren();
+        closeDialog(ui.usersDialog);
         closePasswordChange();
-        ui.model.replaceChildren(new Option("Войдите для выбора модели", ""));
+        ui.accountMenu.open = false;
+        ui.model.replaceChildren(new Option("Загрузка…", ""));
         ui.totalCost.textContent = "";
         invalidateResult();
+        renderHistory();
         return cleanupWarning;
     }
 
@@ -264,11 +305,11 @@
             throw new RequestError("Войдите в аккаунт, чтобы продолжить.", 401);
         }
         if (!state.refresh) {
-            const refreshToken = state.session.refreshToken;
+            const { refreshToken, username } = state.session;
             state.refresh = (async () => {
                 try {
                     sessionStore.clear();
-                    saveSession(await request("/v1/auth/refresh", { body: { refreshToken } }));
+                    saveSession(await request("/v1/auth/refresh", { body: { refreshToken } }), username);
                 } catch (error) {
                     // A lost response may have consumed the single-use token. Never replay it.
                     const cleanupWarning = clearSession();
@@ -281,7 +322,7 @@
         return state.refresh;
     }
 
-    async function authenticatedRequest(path, body) {
+    async function authenticatedRequest(path, body, method) {
         if (!state.session) {
             throw new RequestError("Войдите в аккаунт, чтобы продолжить.", 401);
         }
@@ -291,7 +332,7 @@
             refreshed = true;
         }
         try {
-            return await request(path, { body, token: state.session.accessToken });
+            return await request(path, { body, method, token: state.session.accessToken });
         } catch (error) {
             if (error.status !== 401) {
                 throw error;
@@ -299,7 +340,7 @@
             if (!refreshed) {
                 await refreshSession();
                 try {
-                    return await request(path, { body, token: state.session.accessToken });
+                    return await request(path, { body, method, token: state.session.accessToken });
                 } catch (retryError) {
                     if (retryError.status !== 401) {
                         throw retryError;
@@ -341,9 +382,26 @@
         if (models.some((model) => model.id === previous)) {
             ui.model.value = previous;
         }
+        updateModelDescription();
         if (!models.length) {
             ui.model.add(new Option("Нет доступных моделей", ""));
             throw new RequestError("Для аккаунта нет доступных моделей. Обратитесь к администратору.");
+        }
+    }
+
+    async function loadLanguages() {
+        try {
+            const languages = await authenticatedRequest("/v1/languages");
+            if (Array.isArray(languages) && languages.length && languages.every((language) =>
+                typeof language?.code === "string" && typeof language?.name === "string")) {
+                const source = languageValue(ui.sourceLanguage);
+                const target = languageValue(ui.targetLanguage);
+                setLanguageOptions(languages.map(({ code, name }) => [code, name]));
+                setLanguage(ui.sourceLanguage, source);
+                setLanguage(ui.targetLanguage, target);
+            }
+        } catch {
+            // The built-in suggestions stay available; any language name can still be typed.
         }
     }
 
@@ -362,7 +420,7 @@
             }
             const unpriced = summary.unpricedRequests
                 ? ` · без расчёта: ${number(summary.unpricedRequests)}` : "";
-            label = `Учтено по аккаунту: ${usd.format(summary.totalCostUsd)} USD${unpriced}`;
+            label = `Учтено по аккаунту: ${formatUsd(summary.totalCostUsd)}${unpriced}`;
         } catch {
             label = "Общая стоимость недоступна";
         }
@@ -380,6 +438,8 @@
         } finally {
             state.loadingWorkspace = false;
             updateControls();
+            renderHistory();
+            void loadLanguages();
             void loadCost();
         }
     }
@@ -414,6 +474,86 @@
         ui.details.hidden = alternatives.length === 0 && examples.length === 0;
     }
 
+    // History stays in this browser profile, per account, and is removed on sign-out.
+    function historyKey(username = state.session?.username) {
+        return username ? historyPrefix + username.toLowerCase() : null;
+    }
+
+    function loadHistory() {
+        const key = historyKey();
+        if (!key) {
+            return [];
+        }
+        try {
+            const entries = JSON.parse(localStorage.getItem(key) ?? "[]");
+            return Array.isArray(entries) ? entries.filter((entry) =>
+                typeof entry?.text === "string" && typeof entry?.translatedText === "string") : [];
+        } catch {
+            return [];
+        }
+    }
+
+    function saveHistory(entries) {
+        const key = historyKey();
+        if (!key) {
+            return;
+        }
+        try {
+            localStorage.setItem(key, JSON.stringify(entries.slice(0, historyLimit)));
+        } catch {
+            // History is a convenience; translation continues without it.
+        }
+    }
+
+    function clearHistory(username) {
+        try {
+            localStorage.removeItem(historyKey(username));
+        } catch {
+            // Nothing else to clean up.
+        }
+    }
+
+    function remember(entry) {
+        const entries = loadHistory().filter((saved) =>
+            saved.text !== entry.text || saved.targetLanguage !== entry.targetLanguage);
+        saveHistory([entry, ...entries]);
+        renderHistory();
+    }
+
+    function renderHistory() {
+        const entries = state.session ? loadHistory() : [];
+        ui.historyPanel.hidden = entries.length === 0;
+        ui.historyList.replaceChildren(...entries.map((entry) => {
+            const item = document.createElement("li");
+            const restore = document.createElement("button");
+            restore.type = "button";
+            restore.className = "history-item";
+            restore.append(
+                usageText("span", entry.text.slice(0, 160)),
+                usageText("span", entry.translatedText.slice(0, 160)));
+            restore.addEventListener("click", () => restoreHistory(entry));
+            item.append(restore);
+            return item;
+        }));
+    }
+
+    function restoreHistory(entry) {
+        if (state.translating) {
+            return;
+        }
+        ui.detectSource.checked = !entry.sourceLanguage;
+        if (entry.sourceLanguage) {
+            setLanguage(ui.sourceLanguage, entry.sourceLanguage);
+        }
+        setLanguage(ui.targetLanguage, entry.targetLanguage);
+        ui.source.value = entry.text;
+        invalidateResult();
+        ui.result.value = entry.translatedText;
+        ui.resultStatus.textContent = "Перевод из истории";
+        updateControls();
+        ui.source.focus();
+    }
+
     function validatePassword(input) {
         if (bytes(input.value) <= 72) {
             return true;
@@ -423,14 +563,26 @@
         return false;
     }
 
+    function openDialog(dialog) {
+        ui.accountMenu.open = false;
+        if (!dialog.open && typeof dialog.showModal === "function") {
+            dialog.showModal();
+        }
+    }
+
+    function closeDialog(dialog) {
+        if (dialog.open && typeof dialog.close === "function") {
+            dialog.close();
+        }
+    }
+
     function closePasswordChange() {
         ui.changePasswordForm.reset();
         for (const input of passwordFields) {
             input.setCustomValidity("");
         }
         showMessage(ui.changePasswordMessage);
-        ui.changePasswordPanel.hidden = true;
-        ui.changePassword.setAttribute("aria-expanded", "false");
+        closeDialog(ui.changePasswordDialog);
     }
 
     function validatePasswordChange() {
@@ -443,6 +595,105 @@
             return false;
         }
         return true;
+    }
+
+    function actionButton(text, action) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "text-button";
+        button.textContent = text;
+        button.addEventListener("click", action);
+        return button;
+    }
+
+    function userRow(account) {
+        const item = document.createElement("li");
+        item.className = "user-row";
+        const details = document.createElement("div");
+        const name = usageText("strong", account.username);
+        const sessions = account.activeSessions === 1 ? "1 активный сеанс"
+            : `активных сеансов: ${number(account.activeSessions)}`;
+        const status = usageText("span", [
+            account.administrator ? "администратор" : null,
+            account.disabled ? "отключён" : null,
+            sessions
+        ].filter(Boolean).join(" · "));
+        status.className = "hint";
+        details.append(name, status);
+        item.append(details);
+        if (account.administrator) {
+            return item;
+        }
+        const actions = document.createElement("div");
+        actions.className = "user-actions";
+        const path = `/v1/admin/users/${encodeURIComponent(account.id)}`;
+        actions.append(
+            actionButton(account.disabled ? "Включить" : "Отключить", () => runUserAction(
+                `${path}/${account.disabled ? "enable" : "disable"}`, {},
+                account.disabled ? `${account.username}: аккаунт включён.`
+                    : `${account.username}: аккаунт отключён, сеансы завершены.`)),
+            actionButton("Завершить сеансы", () => runUserAction(
+                `${path}/revoke-sessions`, {}, `${account.username}: все сеансы завершены.`)),
+            actionButton("Новый пароль", () => toggleResetForm(item, account, path)));
+        item.append(actions);
+        return item;
+    }
+
+    function toggleResetForm(item, account, path) {
+        const existing = item.querySelector("form");
+        if (existing) {
+            existing.remove();
+            return;
+        }
+        const form = document.createElement("form");
+        form.className = "reset-form";
+        const input = document.createElement("input");
+        input.type = "password";
+        input.required = true;
+        input.minLength = 12;
+        input.maxLength = 72;
+        input.autocomplete = "new-password";
+        input.setAttribute("aria-label", `Новый пароль для ${account.username}`);
+        input.placeholder = "Новый пароль, от 12 символов";
+        const submit = document.createElement("button");
+        submit.type = "submit";
+        submit.className = "button button-primary";
+        submit.textContent = "Сохранить";
+        form.append(input, submit);
+        form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            if (!validatePassword(input)) {
+                return;
+            }
+            const body = { newPassword: input.value };
+            input.value = "";
+            await runUserAction(`${path}/password`, body,
+                `${account.username}: пароль изменён, сеансы завершены.`);
+            body.newPassword = "";
+        });
+        item.append(form);
+        input.focus();
+    }
+
+    async function runUserAction(path, body, success) {
+        showMessage(ui.createUserMessage);
+        try {
+            await authenticatedRequest(path, body);
+            showMessage(ui.createUserMessage, success, true);
+            await loadUsers();
+        } catch (error) {
+            if (state.session) {
+                showMessage(ui.createUserMessage, error.message);
+            }
+        }
+    }
+
+    async function loadUsers() {
+        const accounts = await authenticatedRequest("/v1/admin/users");
+        if (!Array.isArray(accounts)) {
+            throw new RequestError("Сервер вернул некорректный список пользователей.");
+        }
+        ui.userList.replaceChildren(...accounts.map(userRow));
     }
 
     ui.password.addEventListener("input", () => ui.password.setCustomValidity(""));
@@ -467,15 +718,29 @@
         } finally {
             body.password = "";
             state.authBusy = false;
-            ui.authSubmit.textContent = "Войти ↗";
+            ui.authSubmit.textContent = "Войти";
             updateControls();
         }
     });
 
+    ui.manageUsers.addEventListener("click", async () => {
+        openDialog(ui.usersDialog);
+        ui.newUsername.focus();
+        showMessage(ui.createUserMessage);
+        try {
+            await loadUsers();
+        } catch (error) {
+            if (state.session) {
+                showMessage(ui.createUserMessage, error.message);
+            }
+        }
+    });
+    ui.usersClose.addEventListener("click", () => closeDialog(ui.usersDialog));
+
     ui.newPassword.addEventListener("input", () => ui.newPassword.setCustomValidity(""));
     ui.createUserForm.addEventListener("submit", async (event) => {
         event.preventDefault();
-        if (!state.session?.canCreateUsers || ui.createUserSubmit.disabled || !validatePassword(ui.newPassword)) {
+        if (!state.session?.canManageUsers || ui.createUserSubmit.disabled || !validatePassword(ui.newPassword)) {
             return;
         }
         state.creatingUser = true;
@@ -486,6 +751,7 @@
             await authenticatedRequest("/v1/auth/register", body);
             ui.createUserForm.reset();
             showMessage(ui.createUserMessage, `Пользователь ${body.username} создан.`, true);
+            await loadUsers();
         } catch (error) {
             if (state.session) {
                 showMessage(ui.createUserMessage, error.message);
@@ -499,14 +765,10 @@
     });
 
     ui.changePassword.addEventListener("click", () => {
-        if (ui.changePasswordPanel.hidden) {
-            ui.changePasswordPanel.hidden = false;
-            ui.changePassword.setAttribute("aria-expanded", "true");
-            ui.currentPassword.focus();
-        } else {
-            closePasswordChange();
-        }
+        openDialog(ui.changePasswordDialog);
+        ui.currentPassword.focus();
     });
+    ui.changePasswordCancel.addEventListener("click", closePasswordChange);
 
     ui.currentPassword.addEventListener("input", () => ui.currentPassword.setCustomValidity(""));
     ui.replacementPassword.addEventListener("input", () => {
@@ -585,8 +847,8 @@
         const body = {
             text: ui.source.value, detectSourceLanguage,
             includeUsage: ui.includeUsage.checked || undefined,
-            sourceLanguage: detectSourceLanguage ? undefined : languageValue(ui.sourceLanguage, ui.customSource),
-            targetLanguage: languageValue(ui.targetLanguage, ui.customTarget), model: ui.model.value
+            sourceLanguage: detectSourceLanguage ? undefined : languageValue(ui.sourceLanguage),
+            targetLanguage: languageValue(ui.targetLanguage), model: ui.model.value
         };
         state.translating = true;
         invalidateResult();
@@ -604,9 +866,13 @@
             ui.resultStatus.textContent = "Перевод готов";
             state.detectedSource = detectSourceLanguage ? result.sourceLanguage : null;
             ui.requestCost.textContent = validCost(result.costUsd)
-                ? `Стоимость перевода: ${usd.format(result.costUsd)} USD`
+                ? `Стоимость перевода: ${formatUsd(result.costUsd)}`
                 : "Стоимость перевода недоступна";
             ui.requestCost.hidden = false;
+            remember({
+                text: body.text, translatedText: result.translatedText,
+                sourceLanguage: body.sourceLanguage, targetLanguage: body.targetLanguage
+            });
         } catch (error) {
             ui.resultStatus.textContent = "Перевод не выполнен";
             showMessage(ui.message, error.message);
@@ -632,13 +898,17 @@
         invalidateResult();
         ui.source.focus();
     });
+    ui.clearHistory.addEventListener("click", () => {
+        clearHistory(state.session?.username);
+        renderHistory();
+    });
     ui.swap.addEventListener("click", () => {
         const previousSource = ui.detectSource.checked ? state.detectedSource
-            : languageValue(ui.sourceLanguage, ui.customSource);
-        const previousTarget = languageValue(ui.targetLanguage, ui.customTarget);
+            : languageValue(ui.sourceLanguage);
+        const previousTarget = languageValue(ui.targetLanguage);
         ui.detectSource.checked = false;
-        setLanguage(ui.sourceLanguage, ui.customSource, previousTarget);
-        setLanguage(ui.targetLanguage, ui.customTarget, previousSource);
+        setLanguage(ui.sourceLanguage, previousTarget);
+        setLanguage(ui.targetLanguage, previousSource);
         if (ui.result.value && ui.result.value.length <= 10000) {
             ui.source.value = ui.result.value;
         }
@@ -654,16 +924,15 @@
         }
         invalidateResult();
     });
-    for (const [select, input] of [[ui.sourceLanguage, ui.customSource], [ui.targetLanguage, ui.customTarget]]) {
-        select.addEventListener("change", () => {
-            invalidateResult();
-            if (select.value === customLanguage) {
-                input.focus();
-            }
-        });
+    for (const input of [ui.sourceLanguage, ui.targetLanguage]) {
         input.addEventListener("input", invalidateResult);
+        // Show every suggestion again when a field is focused with a finished value.
+        input.addEventListener("focus", () => input.select?.());
     }
-    ui.model.addEventListener("change", invalidateResult);
+    ui.model.addEventListener("change", () => {
+        updateModelDescription();
+        invalidateResult();
+    });
     ui.source.addEventListener("keydown", (event) => {
         if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
             event.preventDefault();
@@ -671,14 +940,9 @@
         }
     });
 
-    for (const [code, name] of languages) {
-        ui.sourceLanguage.add(new Option(name, code));
-        ui.targetLanguage.add(new Option(name, code));
-    }
-    ui.sourceLanguage.add(new Option("Другой язык…", customLanguage));
-    ui.targetLanguage.add(new Option("Другой язык…", customLanguage));
-    ui.sourceLanguage.value = "en";
-    ui.targetLanguage.value = "ru";
+    setLanguageOptions(defaultLanguages);
+    setLanguage(ui.sourceLanguage, "en");
+    setLanguage(ui.targetLanguage, "ru");
     try {
         ui.includeUsage.checked = localStorage.getItem(includeUsagePreferenceKey) === "true";
     } catch {
@@ -699,7 +963,7 @@
                 sessionStore.clear();
                 saveSession(await request("/v1/auth/refresh", {
                     body: { refreshToken: saved.refreshToken }
-                }));
+                }), saved.username);
                 showMessage(ui.authMessage);
                 await loadWorkspace();
             }
