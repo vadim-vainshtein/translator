@@ -50,7 +50,7 @@ services:
     ports:
       - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-8080}:8080"
   db-roles:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     depends_on:
       postgres:
         condition: service_healthy
@@ -68,7 +68,7 @@ services:
         target: DB_APP_PASSWORD
     restart: "no"
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: translator
