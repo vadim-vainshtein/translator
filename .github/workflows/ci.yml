@@ -55,7 +55,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Build and lint
         working-directory: clients/android
         run: ./gradlew --no-daemon assembleDebug lintDebug
