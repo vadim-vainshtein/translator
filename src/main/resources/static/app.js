@@ -32,7 +32,7 @@
         swap: element("swap"), clear: element("clear"), copy: element("copy"),
         message: element("translation-message"),
         historyPanel: element("history-panel"), historyList: element("history-list"),
-        clearHistory: element("clear-history")
+        historyHint: element("history-hint"), clearHistory: element("clear-history")
     };
     // Used until the server list arrives, and if it cannot be loaded.
     const defaultLanguages = [
@@ -69,12 +69,12 @@
     };
     const state = {
         session: null, models: [], authBusy: false, creatingUser: false,
-        translating: false, loadingWorkspace: false, refresh: null, detectedSource: null, costRevision: 0
+        translating: false, loadingWorkspace: false, refresh: null, detectedSource: null, costRevision: 0,
+        history: { limit: 0, entries: [] }, historyRevision: 0
     };
     const sessionStore = new BrowserSessionStore();
     const includeUsagePreferenceKey = "translator.includeUsage";
-    const historyPrefix = "translator.history.";
-    const historyLimit = 20;
+    const localHistoryPrefix = "translator.history.";
     const languageNames = new Map(defaultLanguages);
     const localizedLanguages = new Intl.DisplayNames(["ru"], { type: "language" });
     const usd = new Intl.NumberFormat("ru-RU", { maximumSignificantDigits: 4 });
@@ -190,6 +190,7 @@
         ui.newPassword.disabled = busy;
         ui.model.disabled = busy || !signedIn || state.models.length === 0;
         ui.reloadModels.disabled = busy;
+        ui.clearHistory.disabled = state.authBusy || state.loadingWorkspace;
         ui.source.disabled = state.translating;
         ui.includeUsage.disabled = state.translating;
         updateLanguageControls();
@@ -272,18 +273,12 @@
         };
     }
 
-    // Only an explicit sign-out forgets the local history; an ended or failed session keeps
-    // it so the user finds it again after signing back in.
-    function clearSession({ forgetHistory = false } = {}) {
+    function clearSession() {
         let cleanupWarning = "";
         try {
             sessionStore.clear();
         } catch {
             cleanupWarning = "Не удалось удалить сохранённый вход из хранилища браузера.";
-        }
-        const username = state.session?.username;
-        if (forgetHistory && username) {
-            clearHistory(username);
         }
         state.session = null;
         state.costRevision++;
@@ -298,7 +293,7 @@
         ui.model.replaceChildren(new Option("Загрузка…", ""));
         ui.totalCost.textContent = "";
         invalidateResult();
-        renderHistory();
+        resetHistory();
         return cleanupWarning;
     }
 
@@ -440,7 +435,7 @@
         } finally {
             state.loadingWorkspace = false;
             updateControls();
-            renderHistory();
+            void loadHistory();
             void loadLanguages();
             void loadCost();
         }
@@ -476,54 +471,77 @@
         ui.details.hidden = alternatives.length === 0 && examples.length === 0;
     }
 
-    // History stays in this browser profile, per account, and is removed on sign-out.
-    function historyKey(username = state.session?.username) {
-        return username ? historyPrefix + username.toLowerCase() : null;
+    function validHistory(history) {
+        return Number.isInteger(history?.limit) && Array.isArray(history.entries)
+            && history.entries.every((entry) => typeof entry?.text === "string"
+                && typeof entry.translatedText === "string" && typeof entry.sourceLanguage === "string"
+                && typeof entry.targetLanguage === "string");
     }
 
-    function loadHistory() {
-        const key = historyKey();
-        if (!key) {
-            return [];
-        }
-        try {
-            const entries = JSON.parse(localStorage.getItem(key) ?? "[]");
-            return Array.isArray(entries) ? entries.filter((entry) =>
-                typeof entry?.text === "string" && typeof entry?.translatedText === "string") : [];
-        } catch {
-            return [];
-        }
-    }
-
-    function saveHistory(entries) {
-        const key = historyKey();
-        if (!key) {
+    async function loadHistory() {
+        const token = state.session?.accessToken;
+        if (!token) {
             return;
         }
+        const revision = ++state.historyRevision;
         try {
-            localStorage.setItem(key, JSON.stringify(entries.slice(0, historyLimit)));
+            const history = await request("/v1/translation-history", { token });
+            if (revision === state.historyRevision && validHistory(history)) {
+                state.history = history;
+                renderHistory();
+            }
         } catch {
-            // History is a convenience; translation continues without it.
+            // History is a convenience; the list already on the page stays usable.
         }
     }
 
-    function clearHistory(username) {
+    async function clearHistory() {
+        if (ui.clearHistory.disabled) {
+            return;
+        }
+        // Blocks signing out, so the request cannot be retried under another account.
+        state.authBusy = true;
+        showMessage(ui.message);
+        updateControls();
         try {
-            localStorage.removeItem(historyKey(username));
-        } catch {
-            // Nothing else to clean up.
+            await authenticatedRequest("/v1/translation-history", undefined, "DELETE");
+            resetHistory();
+            // A translation that finished meanwhile may already be saved again.
+            void loadHistory();
+        } catch (error) {
+            if (state.session) {
+                showMessage(ui.message, `Не удалось очистить историю. ${error.message}`);
+            }
+        } finally {
+            state.authBusy = false;
+            updateControls();
         }
     }
 
-    function remember(entry) {
-        const entries = loadHistory().filter((saved) =>
-            saved.text !== entry.text || saved.targetLanguage !== entry.targetLanguage);
-        saveHistory([entry, ...entries]);
+    // Raising the revision discards a list that was requested before the reset.
+    function resetHistory() {
+        state.historyRevision++;
+        state.history = { limit: 0, entries: [] };
         renderHistory();
     }
 
+    // Earlier versions kept translated texts in this browser; the server stores them now.
+    function removeLocalHistory() {
+        try {
+            for (const key of Object.keys(localStorage)) {
+                if (key.startsWith(localHistoryPrefix)) {
+                    localStorage.removeItem(key);
+                }
+            }
+        } catch {
+            // Without storage access there is nothing to remove.
+        }
+    }
+
     function renderHistory() {
-        const entries = state.session ? loadHistory() : [];
+        const { limit, entries } = state.history;
+        ui.historyHint.textContent = `Последние переводы, не больше ${number(limit)}. `
+            + "Хранятся на сервере и доступны после входа с любого устройства.";
         ui.historyPanel.hidden = entries.length === 0;
         ui.historyList.replaceChildren(...entries.map((entry) => {
             const item = document.createElement("li");
@@ -543,13 +561,14 @@
         if (state.translating) {
             return;
         }
-        ui.detectSource.checked = !entry.sourceLanguage;
-        if (entry.sourceLanguage) {
+        ui.detectSource.checked = Boolean(entry.sourceLanguageDetected);
+        if (!entry.sourceLanguageDetected) {
             setLanguage(ui.sourceLanguage, entry.sourceLanguage);
         }
         setLanguage(ui.targetLanguage, entry.targetLanguage);
         ui.source.value = entry.text;
         invalidateResult();
+        state.detectedSource = entry.sourceLanguageDetected ? entry.sourceLanguage : null;
         ui.result.value = entry.translatedText;
         ui.resultStatus.textContent = "Перевод из истории";
         updateControls();
@@ -826,7 +845,7 @@
         const refreshToken = state.session.refreshToken;
         state.authBusy = true;
         updateControls();
-        const cleanupWarning = clearSession({ forgetHistory: true });
+        const cleanupWarning = clearSession();
         let warning = "";
         try {
             await request("/v1/auth/logout", { body: { refreshToken } });
@@ -871,10 +890,7 @@
                 ? `Стоимость перевода: ${formatUsd(result.costUsd)}`
                 : "Стоимость перевода недоступна";
             ui.requestCost.hidden = false;
-            remember({
-                text: body.text, translatedText: result.translatedText,
-                sourceLanguage: body.sourceLanguage, targetLanguage: body.targetLanguage
-            });
+            void loadHistory();
         } catch (error) {
             ui.resultStatus.textContent = "Перевод не выполнен";
             showMessage(ui.message, error.message);
@@ -900,10 +916,7 @@
         invalidateResult();
         ui.source.focus();
     });
-    ui.clearHistory.addEventListener("click", () => {
-        clearHistory(state.session?.username);
-        renderHistory();
-    });
+    ui.clearHistory.addEventListener("click", clearHistory);
     ui.swap.addEventListener("click", () => {
         const previousSource = ui.detectSource.checked ? state.detectedSource
             : languageValue(ui.sourceLanguage);
@@ -981,5 +994,6 @@
         }
     }
 
+    removeLocalHistory();
     restoreSession();
 })();

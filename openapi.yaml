@@ -253,6 +253,45 @@ paths:
         '401': {description: Missing or invalid bearer token}
         '403': {description: Required scope missing}
         '500': {$ref: '#/components/responses/Error'}
+  /v1/translation-history:
+    get:
+      operationId: getTranslationHistory
+      summary: List the caller's most recent translations
+      description: Requires the translate:write scope. The server keeps a configured number of translations per account.
+      responses:
+        '200':
+          description: Recent translations, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [limit, entries]
+                properties:
+                  limit: {type: integer, minimum: 0, maximum: 100, description: Number of translations kept per account. Zero means history is off., example: 10}
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      required: [text, translatedText, sourceLanguage, targetLanguage, sourceLanguageDetected, createdAt]
+                      properties:
+                        text: {type: string}
+                        translatedText: {type: string}
+                        sourceLanguage: {type: string, description: Selected or detected language}
+                        targetLanguage: {type: string}
+                        sourceLanguageDetected: {type: boolean, description: Whether the source language was detected by the model}
+                        createdAt: {type: string, format: date-time}
+        '401': {description: Missing or invalid bearer token}
+        '403': {description: Required scope missing}
+        '500': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: clearTranslationHistory
+      summary: Delete the caller's stored translations
+      description: Requires the translate:write scope.
+      responses:
+        '204': {description: History deleted}
+        '401': {description: Missing or invalid bearer token}
+        '403': {description: Required scope missing}
+        '500': {$ref: '#/components/responses/Error'}
   /v1/translations:
     post:
       operationId: translate

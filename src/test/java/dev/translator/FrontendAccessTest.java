@@ -90,11 +90,15 @@ class FrontendAccessTest {
     void translationApiStillRequiresAuthenticationAndScope() throws Exception {
         assertThat(get("/v1/models", null).statusCode()).isEqualTo(401);
         assertThat(get("/v1/translation-cost", null).statusCode()).isEqualTo(401);
+        assertThat(get("/v1/translation-history", null).statusCode()).isEqualTo(401);
+        assertThat(delete("/v1/translation-history", null).statusCode()).isEqualTo(401);
         assertThat(post("/v1/translations", null).statusCode()).isEqualTo(401);
 
         String token = tokenWithScope("unrelated:scope");
         assertThat(get("/v1/models", token).statusCode()).isEqualTo(403);
         assertThat(get("/v1/translation-cost", token).statusCode()).isEqualTo(403);
+        assertThat(get("/v1/translation-history", token).statusCode()).isEqualTo(403);
+        assertThat(delete("/v1/translation-history", token).statusCode()).isEqualTo(403);
         assertThat(post("/v1/translations", token).statusCode()).isEqualTo(403);
         assertThat(get("/application.yaml", token).statusCode()).isEqualTo(403);
     }
@@ -137,6 +141,10 @@ class FrontendAccessTest {
 
     private HttpResponse<String> get(String path, String token) throws Exception {
         return http.send(request(path, token).GET().build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> delete(String path, String token) throws Exception {
+        return http.send(request(path, token).DELETE().build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private HttpResponse<String> post(String path, String token) throws Exception {

@@ -161,7 +161,10 @@ public class SecurityConfig {
                                                 HttpMethod.GET,
                                                 "/v1/models",
                                                 "/v1/languages",
-                                                "/v1/translation-cost")
+                                                "/v1/translation-cost",
+                                                "/v1/translation-history")
+                                        .hasAuthority("SCOPE_translate:write")
+                                        .requestMatchers(HttpMethod.DELETE, "/v1/translation-history")
                                         .hasAuthority("SCOPE_translate:write")
                                         .anyRequest()
                                         .denyAll())

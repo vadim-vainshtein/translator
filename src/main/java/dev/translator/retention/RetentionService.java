@@ -1,5 +1,7 @@
 package dev.translator.retention;
 
+import dev.translator.history.TranslationHistoryService;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -15,14 +17,17 @@ public class RetentionService {
 
     private final RetentionRepository repository;
     private final RetentionProperties retention;
+    private final TranslationHistoryService history;
     private final TransactionTemplate transactions;
 
     public RetentionService(
             RetentionRepository repository,
             RetentionProperties retention,
+            TranslationHistoryService history,
             PlatformTransactionManager transactionManager) {
         this.repository = repository;
         this.retention = retention;
+        this.history = history;
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
@@ -39,6 +44,7 @@ public class RetentionService {
             requests += purged;
         }
         Integer sessions = transactions.execute(status -> purgeSessionsAndUsage());
+        history.trimAll();
         if (requests > 0 || (sessions != null && sessions > 0)) {
             log.info("Retention removed requests={} sessions={}", requests, sessions);
         }

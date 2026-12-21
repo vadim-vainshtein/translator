@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 import dev.translator.api.ApiException;
 import dev.translator.config.TranslatorProperties;
+import dev.translator.history.TranslationHistoryRepository.NewEntry;
+import dev.translator.history.TranslationHistoryService;
 import dev.translator.quota.CostSummary;
 import dev.translator.quota.QuotaService;
 import dev.translator.translation.TranslationProvider.ProviderFailure;
@@ -30,15 +32,29 @@ public class TranslationService {
     private final ModelRegistry registry;
     private final QuotaService quota;
     private final TranslationPricing pricing;
+    private final TranslationHistoryService history;
 
-    public TranslationService(ModelRegistry registry, QuotaService quota, TranslationPricing pricing) {
+    public TranslationService(
+            ModelRegistry registry,
+            QuotaService quota,
+            TranslationPricing pricing,
+            TranslationHistoryService history) {
         this.registry = registry;
         this.quota = quota;
         this.pricing = pricing;
+        this.history = history;
     }
 
     public CostSummary costSummary(JwtAuthenticationToken authentication) {
         return quota.costSummary(accountId(authentication));
+    }
+
+    public TranslationHistoryService.History history(JwtAuthenticationToken authentication) {
+        return history.recent(accountId(authentication));
+    }
+
+    public void clearHistory(JwtAuthenticationToken authentication) {
+        history.clear(accountId(authentication));
     }
 
     public TranslationResult translate(
@@ -46,6 +62,16 @@ public class TranslationService {
         var model = registry.select(alias, authentication);
         validate(command, model);
         String account = accountId(authentication);
+        var translation = requestTranslation(command, alias, model, account);
+        remember(account, command, translation);
+        return translation;
+    }
+
+    private TranslationResult requestTranslation(
+            TranslationCommand command,
+            String alias,
+            TranslatorProperties.Model model,
+            String account) {
         UUID requestId = quota.reserve(account, alias, model, command);
         long started = System.nanoTime();
         try {
@@ -66,6 +92,26 @@ public class TranslationService {
                     code,
                     (System.nanoTime() - started) / 1_000_000);
             throw exception;
+        }
+    }
+
+    // The provider has already been paid, so a history failure must not lose the translation.
+    private void remember(String account, TranslationCommand command, TranslationResult translation) {
+        try {
+            history.remember(
+                    account,
+                    new NewEntry(
+                            command.text(),
+                            translation.translatedText(),
+                            translation.sourceLanguage(),
+                            translation.targetLanguage(),
+                            command.detectSourceLanguage()));
+        } catch (RuntimeException exception) {
+            // Database errors can quote row values; log the type only to keep texts out of logs.
+            log.warn(
+                    "Translation request={} was not saved to history: {}",
+                    translation.requestId(),
+                    exception.getClass().getSimpleName());
         }
     }
 

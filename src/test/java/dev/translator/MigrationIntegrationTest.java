@@ -18,12 +18,12 @@ class MigrationIntegrationTest extends IntegrationTestSupport {
     @Test
     void liquibaseAppliesSchemaOnceAndPreservesDataOnRerun() throws Exception {
         var history = jdbc.queryForList(SCHEMA_HISTORY);
-        assertThat(history).hasSize(6);
+        assertThat(history).hasSize(7);
         assertThat(history.getFirst().get("id")).isEqualTo("001-translation-metadata");
         assertThat(history.getFirst().get("author")).isEqualTo("translator");
         assertThat(history.getFirst().get("filename"))
                 .isEqualTo("db/changelog/changes/001-translation-metadata.xml");
-        assertThat(history.getLast().get("id")).isEqualTo("006-quota-counters");
+        assertThat(history.getLast().get("id")).isEqualTo("008-translation-history");
         assertThat(jdbc.queryForObject("SELECT to_regclass('flyway_schema_history')", String.class))
                 .isNull();
         jdbc.update("INSERT INTO quota_account(account_id) VALUES (?)", "migration-rerun-account");

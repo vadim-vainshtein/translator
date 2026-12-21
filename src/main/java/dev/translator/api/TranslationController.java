@@ -1,5 +1,6 @@
 package dev.translator.api;
 
+import dev.translator.history.TranslationHistoryService;
 import dev.translator.quota.CostSummary;
 import dev.translator.translation.LanguageCatalog;
 import dev.translator.translation.ModelRegistry;
@@ -12,12 +13,15 @@ import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -46,6 +50,17 @@ public class TranslationController {
     @GetMapping(value = "/translation-cost", produces = MediaType.APPLICATION_JSON_VALUE)
     public CostSummary translationCost(JwtAuthenticationToken authentication) {
         return service.costSummary(authentication);
+    }
+
+    @GetMapping(value = "/translation-history", produces = MediaType.APPLICATION_JSON_VALUE)
+    public TranslationHistoryService.History history(JwtAuthenticationToken authentication) {
+        return service.history(authentication);
+    }
+
+    @DeleteMapping("/translation-history")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void clearHistory(JwtAuthenticationToken authentication) {
+        service.clearHistory(authentication);
     }
 
     @PostMapping(

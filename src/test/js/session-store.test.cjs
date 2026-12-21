@@ -172,6 +172,48 @@ test("logout revokes the server session and clears memory when local storage del
     context.app.sessionStore.release();
 });
 
+test("history comes from the server, is cleared there, and replaces lists kept in the browser", async () => {
+    const saved = storage();
+    saved["translator.session.existing"] = JSON.stringify({ refreshToken: "refresh-old", username: "alice" });
+    saved["translator.history.alice"] = JSON.stringify([{ text: "old", translatedText: "старый" }]);
+    const entry = {
+        text: "Good morning!", translatedText: "Доброе утро!", sourceLanguage: "en",
+        targetLanguage: "ru", sourceLanguageDetected: true, createdAt: "2026-12-21T12:00:00Z"
+    };
+    let entries = [entry];
+    const requests = [];
+    const context = tab(saved, new Locks(), async (url, options) => {
+        requests.push(`${options.method} ${url}`);
+        if (options.method === "DELETE") {
+            assert.equal(context.document.getElementById("logout").disabled, true);
+            entries = [];
+            return { status: 204, ok: true };
+        }
+        return response({
+            "/v1/auth/refresh": { accessToken: "access", refreshToken: "refresh", expiresIn: 900 },
+            "/v1/models": [{ id: "fast", name: "Fast", maxInputBytes: 20000 }],
+            "/v1/translation-history": { limit: 10, entries }
+        }[url] ?? {});
+    });
+    context.document.createElement = () => ({ addEventListener() {}, append() {} });
+    await context.startApp();
+    await new Promise(setImmediate);
+
+    assert.equal(saved["translator.history.alice"], undefined);
+    assert.equal(context.app.state.history.entries[0].translatedText, "Доброе утро!");
+    const panel = context.document.getElementById("history-panel");
+    assert.equal(panel.hidden, false);
+    assert.match(context.document.getElementById("history-hint").textContent, /не больше 10/);
+
+    await context.document.getElementById("clear-history").events.click();
+    await new Promise(setImmediate);
+    assert.ok(requests.includes("DELETE /v1/translation-history"));
+    assert.equal(context.document.getElementById("logout").disabled, false);
+    assert.equal(context.app.state.history.entries.length, 0);
+    assert.equal(panel.hidden, true);
+    context.app.sessionStore.release();
+});
+
 function response(body) {
     return { status: 200, ok: true, async json() { return body; } };
 }

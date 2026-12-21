@@ -106,8 +106,9 @@ abstract class IntegrationTestSupport {
     @BeforeEach
     void reset() throws Exception {
         jdbc.execute(
-                "TRUNCATE translation_request, quota_account, quota_usage_day, auth_refresh_token, "
-                        + "auth_refresh_family, auth_rate_limit, admin_audit");
+                "TRUNCATE translation_request, translation_history, quota_account, "
+                        + "quota_usage_day, auth_refresh_token, auth_refresh_family, "
+                        + "auth_rate_limit, admin_audit");
         jdbc.update("DELETE FROM auth_user WHERE username <> 'admin'");
         providerCalls.set(0);
         capturedRequest.set(null);
